@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WebAgent Labs — Features</title>
-  <meta name="description" content="WebAgent Labs features: autonomous Agent Mode, 4-tier vision escalation, hands-free Voice Mode, record &amp; replay workflows, and 8 LLM providers.">
+  <meta name="description" content="WebAgent Labs features: autonomous Agent Mode, 4-tier vision escalation, hands-free Voice Mode, in-page summarize/translate/OCR, and 8 LLM providers.">
   <link rel="icon" type="image/png" href="icons/icon128.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -185,22 +185,21 @@
         <li>Ask a question and hear the answer, or say <em>"open Gmail and start a new email"</em> and it runs the task</li>
         <li>Text-to-speech is fully on-device; replies are cleaned for the ear — no URLs, markdown, or emojis read aloud</li>
         <li>Remembers your recent voice turns, <strong>including the actions it performed</strong>, so you can ask "what did you just do?"</li>
-        <li>Default transcription uses the browser's speech engine; on <strong>Brave</strong> (or for higher accuracy) switch to <strong>Groq Whisper</strong> in Settings</li>
+        <li>Transcription uses the browser's built-in speech engine (Chrome/Edge); Voice Mode isn't available in <strong>Brave</strong></li>
       </ul>
     </div>
   </section>
 
-  <!-- ───────────────────── Feature: Workflows + Settings ───────────────────── -->
+  <!-- ───────────────────── Feature: Providers + Settings ───────────────────── -->
   <section style="background: var(--bg-2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);">
     <div class="wrap feature-row reverse">
       <div>
-        <span class="section-eyebrow">Workflows · Vault · Settings</span>
-        <h2 class="section-title">Record once, replay forever. Your keys, your choice.</h2>
-        <p class="section-lead">Repetitive tasks become one-click replays. Personal info you save locally fills forms on demand. Eight providers in Settings, every model field editable — switch any time.</p>
+        <span class="section-eyebrow">Providers · Settings</span>
+        <h2 class="section-title">Your keys, your choice.</h2>
+        <p class="section-lead">Eight providers in Settings, every model field editable — switch any time. Your API keys never leave your device.</p>
         <ul class="feature-list">
-          <li>Record clicks, typing, and navigation across tabs — replay with pause/resume</li>
-          <li>Personal Info Vault used only when you ask the agent to fill a form</li>
-          <li>Pick the right model per role: Agent, Vision, Chat</li>
+          <li>Pick the right model per role: Agent and Vision</li>
+          <li>Eight providers — Claude, GPT, Gemini, Grok, DeepSeek, Ollama Cloud/Local, or any OpenAI-compatible endpoint</li>
           <li>API keys stored locally in <code>chrome.storage.local</code> — never seen by us</li>
         </ul>
       </div>
@@ -270,7 +269,7 @@
         <div class="privacy-pillars">
           <div>
             <div class="pillar-title">Stored locally</div>
-            <div class="pillar-desc">Settings, API keys, Personal Info, workflows, reports — all live in <code>chrome.storage.local</code>, sandboxed per-extension and encrypted at rest.</div>
+            <div class="pillar-desc">Settings, API keys, and your current chat — all live in <code>chrome.storage.local</code>, sandboxed per-extension and encrypted at rest.</div>
           </div>
           <div>
             <div class="pillar-title">Your provider, your key</div>
@@ -294,7 +293,7 @@
           </div>
         </div>
         <p style="margin-top: 28px; font-size: 0.9em; color: var(--muted);">
-          <strong>Voice Mode note:</strong> text-to-speech runs on your device. Speech-to-text sends microphone audio to a transcription service only while Voice Mode is on — Google's speech backend (default Browser engine) or Groq (Groq Whisper engine). WebAgent Labs stores no audio.
+          <strong>Voice Mode note:</strong> text-to-speech runs on your device. Speech-to-text sends microphone audio to your browser's built-in speech service (Google's backend on Chromium) only while Voice Mode is on. WebAgent Labs stores no audio.
         </p>
         <p style="margin-top: 16px; font-size: 0.95em; color: var(--text-2);">
           Read the full policy: <a href="privacy-policy.html"><strong>Privacy Policy &amp; Permission Justifications →</strong></a>

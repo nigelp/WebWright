@@ -91,52 +91,13 @@
       </p>
     </div>
 
-    <!-- ── Groq setup ── -->
-    <div class="divider">Using Brave? Set up Groq</div>
-
-    <div class="manual">
-      <div class="manual-title">Set up Groq transcription (free)</div>
-      <div class="manual-sub">
-        Voice transcription needs Groq on <strong>Brave</strong> — Brave blocks the browser's built-in speech engine for privacy, so even with the mic allowed, the default engine won't hear you. (It's also an option on any browser if you want more accurate transcription.) Setup takes about a minute:
-      </div>
-      <ol class="steps">
-        <li>
-          Open <code>console.groq.com</code> and <strong>sign in</strong>.
-          <span class="sub">It's free — you can sign in with a Google or GitHub account.</span>
-        </li>
-        <li>
-          In the left menu open <strong>API Keys</strong> → <strong>Create API Key</strong>, name it, and <strong>copy</strong> it.
-          <span class="sub">The key starts with <code>gsk_</code>. Copy it now — Groq shows it only once.</span>
-        </li>
-        <li>
-          Back in WebAgent Labs, open the side panel and click the <strong>Settings <span class="pill">⚙</span></strong> (gear) icon.
-        </li>
-        <li>
-          Scroll to the <strong>Speech-to-Text (Voice Mode)</strong> section.
-        </li>
-        <li>
-          Set <strong>Transcription Engine</strong> to <strong>Groq Whisper</strong>.
-          <span class="sub">On Brave this is selected for you automatically once a key is saved.</span>
-        </li>
-        <li>
-          Paste your key into <strong>Groq API Key</strong> and click <strong>Save</strong>.
-        </li>
-        <li>Turn <strong>Voice Mode</strong> on (the mic button) and start talking.</li>
-      </ol>
-      <p class="hint" style="margin-top:16px">
-        Your key is stored locally on your device only. When the Groq engine is active, short audio clips of your speech are sent to Groq for transcription — nothing else.
-      </p>
-    </div>
-
-    <!-- ── Which engine? ── -->
+    <!-- ── Brave note ── -->
     <div class="brave-note">
-      <strong>Which engine should I use?</strong><br>
-      • <strong>Chrome, Edge, Opera, Vivaldi</strong> → the default <strong>Browser</strong> engine works out of the box (no key needed). Switch to Groq only if you want higher accuracy.<br>
-      • <strong>Brave</strong> → you must use <strong>Groq Whisper</strong> (steps above). The built-in engine is disabled there.
+      <strong>Using Brave?</strong> Voice Mode isn't available in Brave — Brave disables the browser's built-in speech-recognition service that Voice Mode needs. Please use <strong>Chrome</strong> or <strong>Edge</strong> for the microphone.
     </div>
 
     <p class="hint">
-      <strong>Privacy note:</strong> the spoken replies (text-to-speech) and everything else stay on your device. Only speech-to-text leaves your machine: the default Browser engine sends audio to your browser's speech service (Google on Chromium), and the Groq engine sends audio to Groq. No audio is stored by WebAgent Labs. See the privacy policy for full details.
+      <strong>Privacy note:</strong> the spoken replies (text-to-speech) and everything else stay on your device. Only speech-to-text leaves your machine: the browser's built-in speech service (Google on Chromium) transcribes your audio. No audio is stored by WebAgent Labs. See the privacy policy for full details.
     </p>
   </div>
 

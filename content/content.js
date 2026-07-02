@@ -1112,201 +1112,6 @@
   }
 
   /* ───────────────────────────────────────────
-   * Workflow Recording Engine
-   * ─────────────────────────────────────────── */
-
-  let recordingActive = false;
-  let recordedPageUrl = "";
-  let inputDebounceTimer = null;
-  let pendingInputEl = null;
-  let urlCheckInterval = null;
-
-  function buildCSSPath(el, maxDepth) {
-    const parts = [];
-    let current = el;
-    for (let d = 0; d < maxDepth && current && current !== document.body; d++) {
-      let segment = current.tagName.toLowerCase();
-      if (current.id) { segment += "#" + current.id; parts.unshift(segment); break; }
-      if (current.parentElement) {
-        const siblings = Array.from(current.parentElement.children)
-          .filter(c => c.tagName === current.tagName);
-        if (siblings.length > 1) {
-          segment += ":nth-of-type(" + (siblings.indexOf(current) + 1) + ")";
-        }
-      }
-      parts.unshift(segment);
-      current = current.parentElement;
-    }
-    return parts.join(" > ");
-  }
-
-  function buildElementFingerprint(el) {
-    if (!el || !el.getBoundingClientRect) return null;
-    const rect = el.getBoundingClientRect();
-    const tag = el.tagName.toLowerCase();
-
-    // Multiple selector strategies
-    const selectors = {};
-    selectors.id = el.id || null;
-    selectors.cssPath = buildCSSPath(el, 3);
-    selectors.dataAttributes = {};
-    for (const attr of el.attributes) {
-      if (attr.name.startsWith("data-") && attr.name !== AGENT_ATTR) {
-        selectors.dataAttributes[attr.name] = attr.value;
-      }
-    }
-
-    // Parent and sibling context for disambiguation
-    let parentText = "";
-    if (el.parentElement) {
-      parentText = getVisibleText(el.parentElement).slice(0, 100);
-    }
-    const siblingTexts = [];
-    if (el.parentElement) {
-      for (const sib of el.parentElement.children) {
-        if (sib !== el) {
-          const t = getVisibleText(sib);
-          if (t) siblingTexts.push(t.slice(0, 50));
-        }
-        if (siblingTexts.length >= 5) break;
-      }
-    }
-
-    return {
-      selectors,
-      tag,
-      text: getVisibleText(el),
-      ariaLabel: el.getAttribute("aria-label") || null,
-      placeholder: el.placeholder || null,
-      role: el.getAttribute("role") || null,
-      type: el.type || null,
-      href: el.href || null,
-      bounds: { x: Math.round(rect.x), y: Math.round(rect.y),
-                w: Math.round(rect.width), h: Math.round(rect.height) },
-      parentText,
-      siblingTexts,
-      inputValue: (tag === "input" || tag === "textarea" || tag === "select") ? el.value : null
-    };
-  }
-
-  function describeRecordedAction(action, fingerprint, value) {
-    const label = fingerprint ? (fingerprint.text || fingerprint.ariaLabel || fingerprint.placeholder || fingerprint.tag) : "";
-    if (action === "click") return "Click on \"" + (label || "element").slice(0, 40) + "\"";
-    if (action === "type") return "Type \"" + (value || "").slice(0, 30) + "\" in " + (label || "input");
-    if (action === "select") return "Select \"" + (value || "").slice(0, 30) + "\" in " + (label || "dropdown");
-    if (action === "navigate") return "Navigate to " + (value || "page");
-    return action + " on " + (label || "element");
-  }
-
-  // Click handler (capture phase — fires before any preventDefault)
-  function recordClick(e) {
-    if (!recordingActive) return;
-    const el = e.target;
-    if (!el || !el.tagName) return;
-
-    // Flush any pending input before recording click
-    flushPendingInput();
-
-    const fingerprint = buildElementFingerprint(el);
-    const description = describeRecordedAction("click", fingerprint);
-
-    chrome.runtime.sendMessage({
-      type: "RECORD_ACTION",
-      step: {
-        action: "click",
-        timestamp: Date.now(),
-        pageUrl: window.location.href,
-        pageTitle: document.title,
-        fingerprint,
-        value: null,
-        description
-      }
-    }).catch(() => {});
-  }
-
-  // Input handler (debounced — captures final value)
-  function recordInput(e) {
-    if (!recordingActive) return;
-    const el = e.target;
-    if (!el || !el.tagName) return;
-    const tag = el.tagName;
-    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") return;
-
-    pendingInputEl = el;
-    clearTimeout(inputDebounceTimer);
-    inputDebounceTimer = setTimeout(flushPendingInput, 300);
-  }
-
-  function flushPendingInput() {
-    if (!pendingInputEl) return;
-    const el = pendingInputEl;
-    pendingInputEl = null;
-    clearTimeout(inputDebounceTimer);
-
-    const tag = el.tagName.toLowerCase();
-    const action = tag === "select" ? "select" : "type";
-    const value = el.value || "";
-    if (!value) return; // Don't record empty inputs
-
-    const fingerprint = buildElementFingerprint(el);
-    const description = describeRecordedAction(action, fingerprint, value);
-
-    chrome.runtime.sendMessage({
-      type: "RECORD_ACTION",
-      step: {
-        action,
-        timestamp: Date.now(),
-        pageUrl: window.location.href,
-        pageTitle: document.title,
-        fingerprint,
-        value,
-        isParam: action === "type", // auto-flag type actions as parameterizable
-        description
-      }
-    }).catch(() => {});
-  }
-
-  function startRecording() {
-    recordingActive = true;
-    recordedPageUrl = window.location.href;
-    document.addEventListener("click", recordClick, true); // capture phase
-    document.addEventListener("input", recordInput, true);
-    document.addEventListener("change", recordInput, true);
-
-    // SPA navigation detection (URL polling)
-    urlCheckInterval = setInterval(() => {
-      if (!recordingActive) return;
-      const currentUrl = window.location.href;
-      if (currentUrl !== recordedPageUrl) {
-        // SPA navigation happened — record it
-        chrome.runtime.sendMessage({
-          type: "RECORD_ACTION",
-          step: {
-            action: "navigate",
-            timestamp: Date.now(),
-            pageUrl: currentUrl,
-            pageTitle: document.title,
-            url: currentUrl,
-            fingerprint: null,
-            value: null,
-            description: "Navigate to " + currentUrl
-          }
-        }).catch(() => {});
-        recordedPageUrl = currentUrl;
-      }
-    }, 500);
-  }
-
-  function stopRecording() {
-    flushPendingInput();
-    recordingActive = false;
-    document.removeEventListener("click", recordClick, true);
-    document.removeEventListener("input", recordInput, true);
-    document.removeEventListener("change", recordInput, true);
-    if (urlCheckInterval) { clearInterval(urlCheckInterval); urlCheckInterval = null; }
-  }
-
-  /* ───────────────────────────────────────────
    * Message Handler
    * ─────────────────────────────────────────── */
 
@@ -1382,7 +1187,7 @@
         try {
           const result = await executeAction(msg.action);
           if (msg.action.action === "click" || msg.action.action === "navigate" || msg.action.action === "type") {
-            await waitForPageStable(5000, msg.replayMode ? 200 : 500);
+            await waitForPageStable(5000, 500);
           }
           sendResponse(result);
         } catch (err) {
@@ -1563,20 +1368,677 @@
       return true;
     }
 
-    // ── Workflow Recording ──
-    if (msg.type === "START_RECORDING") {
-      startRecording();
-      sendResponse({ success: true });
-      return true;
-    }
-
-    if (msg.type === "STOP_RECORDING") {
-      stopRecording();
-      sendResponse({ success: true });
-      return true;
-    }
-
   });
+
+  /* ───────────────────────────────────────────
+   * Floating In-Page Assistant (the "ball")
+   * A small translucent ball pinned bottom-right. On hover it reveals a menu
+   * (v1: "Summarize this page"). Clicking captures the page text + a screenshot
+   * (server-side) and streams a summary into an on-page card. Fully isolated in
+   * a Shadow DOM so page CSS can't touch it.
+   * ─────────────────────────────────────────── */
+
+  (function initFloatingAssistant() {
+    // Top frame only — content script also runs in iframes (all_frames:true).
+    if (window.top !== window) return;
+    // Synchronous run-once guard (mount is async, so don't rely on the mounted flag).
+    if (window.__waAssistantInit) return;
+    window.__waAssistantInit = true;
+
+    // Data-driven so new actions are a one-line addition later.
+    const ASSISTANT_ACTIONS = [
+      { id: "summarize", label: "Summarize this page", icon: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>', run: runSummarize },
+      { id: "ask", label: "Ask about this page", icon: '<svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5z"/></svg>', run: openAsk },
+      { id: "translate", label: "Translate this page", icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18M12 3c-2.5 2.5-2.5 15.5 0 18"/></svg>', run: openTranslate },
+      { id: "ocr", label: "Extract text (OCR)", icon: '<svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg>', run: runOCR },
+      { id: "sidebar", label: "Open sidebar", icon: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>', run: openSidebar }
+    ];
+
+    const CSS = `
+      :host { all: initial; }
+      .wa-wrap, .wa-card { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .wa-wrap {
+        position: fixed; right: 18px; bottom: 18px; z-index: 2147483646;
+        width: 46px; height: 46px;
+      }
+      .wa-ball {
+        width: 46px; height: 46px; border-radius: 50%; cursor: grab;
+        background: radial-gradient(circle at 30% 30%, #E8927A, #D97757 70%);
+        box-shadow: 0 4px 14px rgba(0,0,0,.28), inset 0 1px 1px rgba(255,255,255,.25);
+        display: flex; align-items: center; justify-content: center;
+        opacity: .55; transition: opacity .18s ease, transform .18s ease;
+        -webkit-tap-highlight-color: transparent; outline: none; touch-action: none;
+      }
+      .wa-ball:hover, .wa-ball:focus-visible { opacity: 1; transform: scale(1.06); }
+      .wa-ball.dragging { opacity: 1; cursor: grabbing; transition: none; }
+      .wa-ball svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+      .wa-ball.working { cursor: default; opacity: 1; }
+      .wa-ball.working svg { display: none; }
+      .wa-spinner {
+        width: 20px; height: 20px; border-radius: 50%;
+        border: 2.5px solid rgba(255,255,255,.4); border-top-color: #fff;
+        animation: wa-spin .7s linear infinite; display: none;
+      }
+      .wa-ball.working .wa-spinner { display: block; }
+      @keyframes wa-spin { to { transform: rotate(360deg); } }
+      .wa-menu {
+        position: absolute; right: 0; bottom: calc(100% + 8px);
+        background: #211D1A; border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
+        padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.4); min-width: 190px;
+        opacity: 0; transform: translateY(6px); pointer-events: none;
+        transition: opacity .16s ease, transform .16s ease;
+      }
+      .wa-wrap.open .wa-menu { opacity: 1; transform: translateY(0); pointer-events: auto; }
+      .wa-menu-item {
+        display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 8px;
+        color: #F5F5F5; font-size: 13px; cursor: pointer; user-select: none; white-space: nowrap;
+      }
+      .wa-menu-item:hover { background: rgba(217,119,87,.16); }
+      .wa-menu-item svg { width: 16px; height: 16px; fill: none; stroke: #D97757; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+      .wa-card {
+        position: fixed; right: 18px; bottom: 78px; z-index: 2147483646;
+        width: 360px; max-width: calc(100vw - 36px); max-height: 62vh;
+        background: #1A1715; color: #F5F5F5; border: 1px solid rgba(255,255,255,.09);
+        border-radius: 14px; box-shadow: 0 16px 44px rgba(0,0,0,.5);
+        display: none; flex-direction: column; overflow: hidden;
+      }
+      .wa-card.show { display: flex; }
+      .wa-card-head {
+        display: flex; align-items: center; gap: 8px; padding: 11px 12px;
+        background: #211D1A; border-bottom: 1px solid rgba(255,255,255,.07); cursor: grab;
+      }
+      .wa-card-head.dragging { cursor: grabbing; }
+      .wa-dot { width: 8px; height: 8px; border-radius: 50%; background: #D97757; flex: 0 0 auto; }
+      .wa-card-title { font-size: 12.5px; font-weight: 600; color: #F5F5F5; flex: 1 1 auto;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .wa-iconbtn {
+        background: none; border: none; color: #A39A92; cursor: pointer; padding: 4px;
+        border-radius: 6px; display: flex; align-items: center; line-height: 0; font-size: 12px;
+      }
+      .wa-iconbtn:hover { background: rgba(255,255,255,.08); color: #F5F5F5; }
+      .wa-iconbtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
+      .wa-card-body {
+        padding: 13px 14px; overflow-y: auto; font-size: 13.5px; line-height: 1.55;
+        color: #E8E2DC; white-space: pre-wrap; word-break: break-word;
+      }
+      .wa-card-body.rendered { white-space: normal; }
+      .wa-card-body p { margin: 0 0 9px; }
+      .wa-card-body ul { margin: 4px 0 9px; padding-left: 20px; }
+      .wa-card-body li { margin: 3px 0; }
+      .wa-card-body strong { color: #fff; font-weight: 600; }
+      .wa-card-body h4 { margin: 8px 0 5px; font-size: 13.5px; color: #fff; }
+      .wa-typing { display: inline-block; width: 7px; height: 14px; background: #D97757;
+        vertical-align: text-bottom; border-radius: 1px; animation: wa-blink 1s steps(2) infinite; }
+      @keyframes wa-blink { 0%,50% { opacity: 1; } 50.1%,100% { opacity: 0; } }
+      .wa-card-foot {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 9px 12px; border-top: 1px solid rgba(255,255,255,.07); background: #1d1916;
+      }
+      .wa-ask { color: #E8927A; font-size: 12px; cursor: pointer; text-decoration: none; }
+      .wa-ask:hover { text-decoration: underline; }
+      .wa-foot-note { color: #6E665F; font-size: 11px; }
+      .wa-retry {
+        background: #D97757; color: #fff; border: none; border-radius: 7px;
+        padding: 6px 12px; font-size: 12px; cursor: pointer; margin-top: 8px;
+      }
+      .wa-retry:hover { background: #E8927A; }
+      .wa-err { color: #E8927A; }
+      .wa-toast { margin-top: 8px; color: #A39A92; font-size: 12px; }
+      .wa-hint { color: #A39A92; font-size: 12.5px; margin-bottom: 4px; }
+      .wa-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+      .wa-chip {
+        background: #2A2420; color: #F5F5F5; border: 1px solid rgba(255,255,255,.08);
+        border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer;
+      }
+      .wa-chip:hover { background: rgba(217,119,87,.18); border-color: #D97757; }
+      .wa-inline-row { display: flex; gap: 6px; }
+      .wa-inline-input {
+        flex: 1 1 auto; background: #141110; color: #F5F5F5; border: 1px solid rgba(255,255,255,.12);
+        border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none;
+      }
+      .wa-inline-input:focus { border-color: #D97757; }
+      .wa-inline-btn {
+        background: #D97757; color: #fff; border: none; border-radius: 8px;
+        padding: 8px 13px; font-size: 12.5px; cursor: pointer; flex: 0 0 auto;
+      }
+      .wa-inline-btn:hover { background: #E8927A; }
+      .wa-q {
+        background: rgba(217,119,87,.14); color: #F5F5F5; border-radius: 10px 10px 2px 10px;
+        padding: 7px 11px; font-size: 13px; margin: 10px 0 6px auto; max-width: 88%;
+        width: fit-content; align-self: flex-end;
+      }
+      .wa-a { font-size: 13.5px; line-height: 1.55; color: #E8E2DC; margin: 0 0 4px; white-space: pre-wrap; word-break: break-word; }
+      .wa-a.rendered { white-space: normal; }
+      .wa-a p { margin: 0 0 8px; } .wa-a ul { margin: 4px 0 8px; padding-left: 20px; }
+      .wa-a li { margin: 3px 0; } .wa-a strong { color: #fff; font-weight: 600; }
+      .wa-a h4 { margin: 6px 0 4px; font-size: 13.5px; color: #fff; }
+      .wa-ask-row { display: none; gap: 6px; padding: 9px 12px; border-top: 1px solid rgba(255,255,255,.07); background: #1d1916; }
+      .wa-ask-row.show { display: flex; }
+      .wa-ask-input {
+        flex: 1 1 auto; background: #141110; color: #F5F5F5; border: 1px solid rgba(255,255,255,.12);
+        border-radius: 9px; padding: 8px 11px; font-size: 13px; outline: none;
+      }
+      .wa-ask-input:focus { border-color: #D97757; }
+      .wa-ask-send {
+        background: #D97757; border: none; border-radius: 9px; width: 38px; cursor: pointer;
+        display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+      }
+      .wa-ask-send:hover { background: #E8927A; }
+      .wa-ask-send svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    `;
+
+    const BALL_ICON = '<svg viewBox="0 0 24 24"><path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7L12 2z"/><circle cx="13.5" cy="11" r="3"/><line x1="15.7" y1="13.2" x2="18" y2="15.5"/></svg>';
+    const MENU_ICON = '<svg viewBox="0 0 24 24"><path d="M12 2.5l1.9 5.1 5.1 1.9-5.1 1.9L12 16.5l-1.9-5.1L5 9.5l5.1-1.9z"/></svg>';
+    const CLOSE_ICON = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    const COPY_ICON = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+    const SEND_ICON = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+
+    let shadow = null, wrap = null, ball = null, menu = null;
+    let card = null, cardBody = null, cardTitle = null, askRow = null, askInput = null;
+    let activePort = null;
+    let busy = false;
+    let menuTimer = null;
+    let suppressClick = false; // true right after a ball drag, so the click doesn't toggle the menu
+    let qaHistory = [];
+    let askPageText = "", askTitle = "", askUrl = "";
+    let langGo = null; // Enter handler for the transient translate-language input
+
+    function buildUI() {
+      const host = document.createElement("div");
+      host.id = "wa-assistant-host";
+      // Defensive inline positioning in case constructable stylesheets are unavailable.
+      host.style.cssText = "position:fixed;top:0;left:0;width:0;height:0;z-index:2147483646;";
+      shadow = host.attachShadow({ mode: "open" });
+      try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(CSS);
+        shadow.adoptedStyleSheets = [sheet];
+      } catch {
+        const styleEl = document.createElement("style");
+        styleEl.textContent = CSS;
+        shadow.appendChild(styleEl);
+      }
+
+      wrap = document.createElement("div");
+      wrap.className = "wa-wrap";
+
+      menu = document.createElement("div");
+      menu.className = "wa-menu";
+      ASSISTANT_ACTIONS.forEach(function (a) {
+        const item = document.createElement("div");
+        item.className = "wa-menu-item";
+        item.innerHTML = (a.icon || MENU_ICON) + "<span></span>";
+        item.querySelector("span").textContent = a.label;
+        item.addEventListener("click", function (e) {
+          e.stopPropagation();
+          closeMenu();
+          a.run();
+        });
+        menu.appendChild(item);
+      });
+
+      ball = document.createElement("div");
+      ball.className = "wa-ball";
+      ball.setAttribute("role", "button");
+      ball.setAttribute("tabindex", "0");
+      ball.setAttribute("aria-label", "WebAgent Labs assistant");
+      ball.setAttribute("title", "WebAgent Labs — hover for actions, drag to move");
+      ball.innerHTML = BALL_ICON + '<div class="wa-spinner"></div>';
+      ball.addEventListener("click", function () {
+        if (suppressClick) return; // came from a drag, not a real click
+        if (wrap.classList.contains("open")) closeMenu(); else openMenu();
+      });
+      ball.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMenu(); }
+        else if (e.key === "Escape") closeMenu();
+      });
+      makeBallDraggable();
+
+      wrap.appendChild(menu);
+      wrap.appendChild(ball);
+      // Open the menu only when the pointer is on the ball (or already on the
+      // menu) — not when merely near the widget. A short close delay bridges the
+      // gap between the ball and the menu above it.
+      ball.addEventListener("mouseenter", openMenu);
+      ball.addEventListener("mouseleave", scheduleCloseMenu);
+      menu.addEventListener("mouseenter", openMenu);
+      menu.addEventListener("mouseleave", scheduleCloseMenu);
+
+      card = buildCard();
+
+      shadow.appendChild(wrap);
+      shadow.appendChild(card);
+      document.documentElement.appendChild(host);
+      return host;
+    }
+
+    function openMenu() { if (menuTimer) { clearTimeout(menuTimer); menuTimer = null; } if (!busy) wrap.classList.add("open"); }
+    function scheduleCloseMenu() { menuTimer = setTimeout(closeMenu, 180); }
+    function closeMenu() { if (menuTimer) { clearTimeout(menuTimer); menuTimer = null; } wrap.classList.remove("open"); }
+
+    function buildCard() {
+      const c = document.createElement("div");
+      c.className = "wa-card";
+      c.innerHTML =
+        '<div class="wa-card-head">' +
+          '<span class="wa-dot"></span>' +
+          '<span class="wa-card-title">Summary</span>' +
+          '<button class="wa-iconbtn wa-copy" title="Copy">' + COPY_ICON + '</button>' +
+          '<button class="wa-iconbtn wa-close" title="Close">' + CLOSE_ICON + '</button>' +
+        '</div>' +
+        '<div class="wa-card-body"></div>' +
+        '<div class="wa-ask-row">' +
+          '<input class="wa-ask-input" type="text" placeholder="Ask about this page…" />' +
+          '<button class="wa-ask-send" title="Send">' + SEND_ICON + '</button>' +
+        '</div>' +
+        '<div class="wa-card-foot">' +
+          '<a class="wa-ask">Ask in side panel →</a>' +
+          '<span class="wa-foot-note">WebAgent Labs</span>' +
+        '</div>';
+      cardBody = c.querySelector(".wa-card-body");
+      cardTitle = c.querySelector(".wa-card-title");
+      askRow = c.querySelector(".wa-ask-row");
+      askInput = c.querySelector(".wa-ask-input");
+      c.querySelector(".wa-close").addEventListener("click", closeCard);
+      c.querySelector(".wa-copy").addEventListener("click", copySummary);
+      c.querySelector(".wa-ask").addEventListener("click", askInSidePanel);
+      c.querySelector(".wa-ask-send").addEventListener("click", submitAsk);
+      askInput.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); submitAsk(); } });
+      askInput.addEventListener("keyup", function (e) { e.stopPropagation(); });
+      askInput.addEventListener("keypress", function (e) { e.stopPropagation(); });
+      makeDraggable(c, c.querySelector(".wa-card-head"));
+      return c;
+    }
+
+    function makeDraggable(el, handle) {
+      let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
+      handle.addEventListener("mousedown", function (e) {
+        if (e.target.closest(".wa-iconbtn")) return;
+        dragging = true;
+        const r = el.getBoundingClientRect();
+        ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+        el.style.left = ox + "px"; el.style.top = oy + "px";
+        el.style.right = "auto"; el.style.bottom = "auto";
+        handle.classList.add("dragging");
+        e.preventDefault();
+      });
+      document.addEventListener("mousemove", function (e) {
+        if (!dragging) return;
+        let nx = ox + (e.clientX - sx), ny = oy + (e.clientY - sy);
+        nx = Math.max(4, Math.min(nx, window.innerWidth - 60));
+        ny = Math.max(4, Math.min(ny, window.innerHeight - 40));
+        el.style.left = nx + "px"; el.style.top = ny + "px";
+      });
+      document.addEventListener("mouseup", function () { dragging = false; handle.classList.remove("dragging"); });
+    }
+
+    /* Drag the ball (its wrap) anywhere. A small threshold distinguishes a drag
+       from a click so a plain click still just opens the menu. */
+    function makeBallDraggable() {
+      let sx = 0, sy = 0, ox = 0, oy = 0, down = false, moved = false;
+      ball.addEventListener("mousedown", function (e) {
+        if (e.button !== 0) return;
+        down = true; moved = false;
+        const r = wrap.getBoundingClientRect();
+        ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+        e.preventDefault();
+      });
+      document.addEventListener("mousemove", function (e) {
+        if (!down) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (!moved && (Math.abs(dx) + Math.abs(dy)) < 4) return;
+        moved = true;
+        closeMenu();
+        ball.classList.add("dragging");
+        const ww = wrap.offsetWidth, wh = wrap.offsetHeight;
+        const nx = Math.max(4, Math.min(ox + dx, window.innerWidth - ww - 4));
+        const ny = Math.max(4, Math.min(oy + dy, window.innerHeight - wh - 4));
+        wrap.style.left = nx + "px"; wrap.style.top = ny + "px";
+        wrap.style.right = "auto"; wrap.style.bottom = "auto";
+      });
+      document.addEventListener("mouseup", function () {
+        if (!down) return;
+        down = false;
+        ball.classList.remove("dragging");
+        suppressClick = moved;            // swallow the click that follows a drag
+        setTimeout(function () { suppressClick = false; }, 0);
+      });
+    }
+
+    /* Open the result card next to the ball (above if it's low, below if high),
+       fitting it to the available space. */
+    function positionCardNearBall() {
+      if (!wrap) return;
+      const r = wrap.getBoundingClientRect();
+      card.style.left = "auto";
+      card.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + "px";
+      let avail;
+      if (r.top <= window.innerHeight / 2) {
+        card.style.bottom = "auto";
+        card.style.top = Math.round(r.bottom + 10) + "px";
+        avail = window.innerHeight - (r.bottom + 10) - 12;
+      } else {
+        card.style.top = "auto";
+        card.style.bottom = Math.round(window.innerHeight - r.top + 10) + "px";
+        avail = r.top - 10 - 12;
+      }
+      card.style.maxHeight = Math.max(160, Math.min(Math.round(window.innerHeight * 0.62), avail)) + "px";
+    }
+
+    function setBusy(on) {
+      busy = on;
+      ball.classList.toggle("working", on);
+      if (on) closeMenu();
+    }
+
+    function openCard(titleText) {
+      cardBody.className = "wa-card-body";
+      cardBody.textContent = "";
+      cardTitle.textContent = titleText || "WebAgent Labs";
+      langGo = null;
+      hideAskRow();
+      card.classList.add("show");
+      positionCardNearBall();
+    }
+
+    /* When one of our overlay inputs is focused, the page sees document.activeElement
+       as the shadow host (a <div>), not an <input> — so sites that gate their global
+       key shortcuts on "is a field focused?" grab the keystroke (spacebar scroll,
+       single-key shortcuts). Intercept keys at window capture and stop them reaching
+       the page, without preventing the actual typing. */
+    function keyIsolationGuard(e) {
+      if (!shadow) return;
+      const a = shadow.activeElement;
+      if (!a || !a.classList) return;
+      const isAsk = a.classList.contains("wa-ask-input");
+      const isLang = a.classList.contains("wa-inline-input");
+      if (!isAsk && !isLang) return;
+      e.stopPropagation();
+      if (e.type === "keydown" && e.key === "Enter") {
+        e.preventDefault();
+        if (isAsk) submitAsk();
+        else if (isLang && langGo) langGo();
+      }
+    }
+
+    function closeCard() {
+      card.classList.remove("show");
+      teardownPort();
+      setBusy(false);
+    }
+
+    function teardownPort() {
+      if (activePort) { try { activePort.disconnect(); } catch {} activePort = null; }
+    }
+
+    function scrollBody() { cardBody.scrollTop = cardBody.scrollHeight; }
+
+    function safeSummary() {
+      try { return capturePageSummary(); }
+      catch (e) { return { text: "", title: document.title, url: location.href }; }
+    }
+
+    /* Generic streaming runner shared by every action. Streams the model's reply
+       token-by-token into `target`, then renders it (markdown or plain). */
+    function runStream(payload, target, opts) {
+      opts = opts || {};
+      const render = opts.render || "markdown";
+      setBusy(true);
+      target.classList.remove("rendered");
+      target.textContent = "";
+      let acc = "";
+      target.appendChild(makeCursor());
+
+      teardownPort();
+      let port;
+      try { port = chrome.runtime.connect({ name: "wa-assistant" }); }
+      catch (e) { showErrorIn(target, "Couldn't reach the extension. Reload the page.", function () { runStream(payload, target, opts); }); return; }
+      activePort = port;
+
+      port.onMessage.addListener(function (msg) {
+        if (!msg) return;
+        if (msg.type === "TASK_DELTA") {
+          removeCursor(target);
+          acc += msg.delta || "";
+          target.textContent = acc;
+          target.appendChild(makeCursor());
+          scrollBody();
+        } else if (msg.type === "TASK_DONE") {
+          removeCursor(target);
+          if (acc.trim()) {
+            if (render === "markdown") { target.classList.add("rendered"); target.innerHTML = renderMarkdown(acc); }
+            else { target.textContent = acc; }
+          } else {
+            target.textContent = opts.emptyText || "No result was produced.";
+          }
+          teardownPort();
+          setBusy(false);
+          if (opts.onDone) opts.onDone(acc);
+          scrollBody();
+        } else if (msg.type === "TASK_ERROR") {
+          showErrorIn(target, msg.error || "Request failed.", function () { runStream(payload, target, opts); });
+        }
+      });
+      port.onDisconnect.addListener(function () {
+        if (activePort === port) activePort = null;
+        if (busy) setBusy(false);
+      });
+
+      try {
+        const out = { type: "TASK_START" };
+        for (const k in payload) out[k] = payload[k];
+        port.postMessage(out);
+      } catch (e) {
+        showErrorIn(target, "Couldn't start. Reload the page.", function () { runStream(payload, target, opts); });
+      }
+    }
+
+    function makeCursor() { const s = document.createElement("span"); s.className = "wa-typing"; return s; }
+    function removeCursor(el) { const c = el.querySelector(".wa-typing"); if (c) c.remove(); }
+
+    function showErrorIn(target, text, onRetry) {
+      removeCursor(target);
+      target.classList.remove("rendered");
+      target.textContent = "";
+      const m = document.createElement("div"); m.className = "wa-err"; m.textContent = text;
+      target.appendChild(m);
+      if (onRetry) {
+        const r = document.createElement("button"); r.className = "wa-retry"; r.textContent = "Retry";
+        r.addEventListener("click", onRetry);
+        target.appendChild(r);
+      }
+      teardownPort();
+      setBusy(false);
+    }
+
+    /* ── Action: Summarize ── */
+    function runSummarize() {
+      if (busy) return;
+      const page = safeSummary();
+      openCard(page.title ? trim(page.title, 56) : "Summary");
+      runStream(
+        { mode: "summarize", text: page.text || "", title: page.title || "", url: page.url || location.href },
+        cardBody, { render: "markdown", emptyText: "No summary was produced for this page." }
+      );
+    }
+
+    /* ── Action: Extract text (OCR) — vision model reads the screen ── */
+    function runOCR() {
+      if (busy) return;
+      const page = safeSummary();
+      openCard("Extracted text");
+      runStream(
+        { mode: "ocr", title: page.title || "", url: page.url || location.href },
+        cardBody, { render: "plain", emptyText: "No readable text was detected on screen." }
+      );
+    }
+
+    /* ── Action: Translate (asks for a target language first) ── */
+    function openTranslate() {
+      if (busy) return;
+      const page = safeSummary();
+      openCard("Translate this page");
+      const hint = document.createElement("div"); hint.className = "wa-hint"; hint.textContent = "Translate this page into…";
+      const chips = document.createElement("div"); chips.className = "wa-chips";
+      ["Spanish", "French", "German", "Hindi", "Chinese", "Arabic", "Japanese", "Portuguese"].forEach(function (l) {
+        const ch = document.createElement("button"); ch.className = "wa-chip"; ch.textContent = l;
+        ch.addEventListener("click", function () { doTranslate(page, l); });
+        chips.appendChild(ch);
+      });
+      const row = document.createElement("div"); row.className = "wa-inline-row";
+      const inp = document.createElement("input"); inp.className = "wa-inline-input"; inp.type = "text"; inp.placeholder = "Or type a language…";
+      const btn = document.createElement("button"); btn.className = "wa-inline-btn"; btn.textContent = "Translate";
+      function go() { const v = inp.value.trim(); if (v) doTranslate(page, v); }
+      langGo = go;
+      btn.addEventListener("click", go);
+      inp.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); go(); } });
+      inp.addEventListener("keyup", function (e) { e.stopPropagation(); });
+      inp.addEventListener("keypress", function (e) { e.stopPropagation(); });
+      row.appendChild(inp); row.appendChild(btn);
+      cardBody.appendChild(hint); cardBody.appendChild(chips); cardBody.appendChild(row);
+      setTimeout(function () { inp.focus(); }, 30);
+    }
+    function doTranslate(page, lang) {
+      cardTitle.textContent = "Translation → " + trim(lang, 22);
+      cardBody.className = "wa-card-body";
+      cardBody.textContent = "";
+      runStream(
+        { mode: "translate", text: page.text || "", title: page.title || "", url: page.url || location.href, lang: lang },
+        cardBody, { render: "plain", emptyText: "Nothing to translate on this page." }
+      );
+    }
+
+    /* ── Action: Ask questions about the page (mini Q&A, keeps context) ── */
+    function openAsk() {
+      if (busy) return;
+      const page = safeSummary();
+      askPageText = page.text || ""; askTitle = page.title || ""; askUrl = page.url || location.href;
+      qaHistory = [];
+      openCard("Ask about this page");
+      const hint = document.createElement("div"); hint.className = "wa-hint";
+      hint.textContent = "Ask anything about this page — I’ll answer from what’s on it.";
+      cardBody.appendChild(hint);
+      showAskRow();
+      setTimeout(function () { if (askInput) askInput.focus(); }, 30);
+    }
+    function submitAsk() {
+      if (busy || !askInput) return;
+      const q = askInput.value.trim();
+      if (!q) return;
+      askInput.value = "";
+      const hint = cardBody.querySelector(".wa-hint"); if (hint) hint.remove();
+      const qEl = document.createElement("div"); qEl.className = "wa-q"; qEl.textContent = q;
+      const aEl = document.createElement("div"); aEl.className = "wa-a";
+      cardBody.appendChild(qEl); cardBody.appendChild(aEl);
+      scrollBody();
+      qaHistory.push({ role: "user", content: q });
+      runStream(
+        { mode: "ask", text: askPageText, title: askTitle, url: askUrl, history: qaHistory.slice() },
+        aEl,
+        { render: "markdown", emptyText: "(no answer)", onDone: function (ans) { if (ans && ans.trim()) qaHistory.push({ role: "assistant", content: ans }); } }
+      );
+    }
+
+    function showAskRow() { if (askRow) askRow.classList.add("show"); }
+    function hideAskRow() { if (askRow) askRow.classList.remove("show"); }
+
+    function copySummary() {
+      const text = (cardBody.innerText || "").trim();
+      if (!text) return;
+      try { navigator.clipboard.writeText(text); } catch {}
+      const btn = card.querySelector(".wa-copy");
+      const old = btn.innerHTML;
+      btn.textContent = "✓";
+      setTimeout(function () { btn.innerHTML = old; }, 1200);
+    }
+
+    function askInSidePanel(e) {
+      if (e) e.preventDefault();
+      chrome.runtime.sendMessage({ type: "OPEN_SIDEPANEL_CHAT" }, function (res) {
+        if (!res || !res.success) {
+          if (!card.querySelector(".wa-toast")) {
+            const toast = document.createElement("div");
+            toast.className = "wa-toast";
+            toast.textContent = "Open the WebAgent Labs side panel (toolbar icon) to keep chatting about this page.";
+            cardBody.appendChild(toast);
+          }
+        }
+      });
+    }
+
+    // Menu action: open the extension's side panel directly from the ball.
+    function openSidebar() {
+      chrome.runtime.sendMessage({ type: "OPEN_SIDEPANEL_CHAT" }, function (res) {
+        if (!res || !res.success) {
+          // Chrome needs a direct gesture it sometimes can't see through the
+          // message hop — guide the user to the toolbar icon instead.
+          openCard("WebAgent Labs");
+          cardBody.textContent = "Click the WebAgent Labs icon in your browser toolbar to open the side panel.";
+        }
+      });
+    }
+
+    /* Tiny, dependency-free markdown → HTML (bold, bullets, headings, paragraphs). */
+    function renderMarkdown(src) {
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const lines = src.replace(/\r/g, "").split("\n");
+      let html = "", inList = false;
+      const inline = (s) => esc(s)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+      for (let raw of lines) {
+        const line = raw.trim();
+        const bullet = line.match(/^(?:[-*•]|\d+\.)\s+(.*)$/);
+        const head = line.match(/^#{1,6}\s+(.*)$/);
+        if (bullet) {
+          if (!inList) { html += "<ul>"; inList = true; }
+          html += "<li>" + inline(bullet[1]) + "</li>";
+          continue;
+        }
+        if (inList) { html += "</ul>"; inList = false; }
+        if (head) { html += "<h4>" + inline(head[1]) + "</h4>"; }
+        else if (line) { html += "<p>" + inline(line) + "</p>"; }
+      }
+      if (inList) html += "</ul>";
+      return html;
+    }
+
+    function trim(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+
+    /* ── Mount / unmount gated by the floatingAssistant setting ── */
+    let mountedHost = null;
+    const KEY_EVENTS = ["keydown", "keyup", "keypress"];
+    function mount() {
+      if (mountedHost || !document.documentElement) return;
+      try {
+        mountedHost = buildUI();
+        window.__waAssistantMounted = true;
+        KEY_EVENTS.forEach(function (t) { window.addEventListener(t, keyIsolationGuard, true); });
+      } catch (e) { /* never break the page */ }
+    }
+    function unmount() {
+      teardownPort();
+      KEY_EVENTS.forEach(function (t) { window.removeEventListener(t, keyIsolationGuard, true); });
+      if (mountedHost && mountedHost.parentNode) mountedHost.parentNode.removeChild(mountedHost);
+      mountedHost = null; window.__waAssistantMounted = false;
+    }
+
+    try {
+      chrome.storage.local.get("agentConfig", function (res) {
+        const cfg = (res && res.agentConfig) || {};
+        if (cfg.floatingAssistant !== false) mount();
+      });
+      chrome.storage.onChanged.addListener(function (changes, area) {
+        if (area !== "local" || !changes.agentConfig) return;
+        const nv = changes.agentConfig.newValue || {};
+        if (nv.floatingAssistant === false) unmount();
+        else if (!mountedHost) mount();
+      });
+    } catch (e) {
+      // storage unavailable for some reason — default to showing the ball
+      mount();
+    }
+  })();
 
   console.log("[WebWright] Content script v2 loaded on:", window.location.href);
 })();

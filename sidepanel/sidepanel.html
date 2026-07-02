@@ -477,6 +477,15 @@
       border-radius: 99px; border: 1px solid var(--border);
     }
 
+    /* Streaming reply — plain text + blinking caret until the markdown render */
+    .chat-bubble.streaming { white-space: pre-wrap; }
+    .stream-caret {
+      display: inline-block; width: 6px; height: 1em; margin-left: 2px;
+      background: var(--accent); vertical-align: text-bottom; border-radius: 1px;
+      animation: sp-caret-blink 1s steps(2, start) infinite;
+    }
+    @keyframes sp-caret-blink { 0%, 50% { opacity: 1; } 50.1%, 100% { opacity: 0; } }
+
     /* Chat markdown */
     .chat-bubble p { margin: 0 0 8px; }
     .chat-bubble p:last-child { margin-bottom: 0; }
@@ -1067,153 +1076,6 @@
     }
 
     /* ═══════════════════════════════════════════
-       Personal Info Drawer
-       ═══════════════════════════════════════════ */
-    .personal-info-drawer { flex-shrink:0; border-top:1px solid var(--border); background:var(--bg-1); max-height:0; overflow:hidden; transition:max-height .4s cubic-bezier(.16,1,.3,1); }
-    .personal-info-drawer.open { max-height:55vh; }
-    .personal-info-inner { padding:12px 10px; max-height:calc(55vh - 2px); overflow-y:auto; }
-    .personal-info-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; padding-bottom:8px; border-bottom:1px solid var(--border); }
-    .personal-info-head-text { font-size:12px; font-weight:600; color:var(--text-primary); }
-    .personal-info-hint { font-size:10px; color:var(--text-muted); margin-bottom:10px; line-height:1.4; }
-    .personal-info-fields textarea.field-input { resize:vertical; min-height:36px; }
-
-    /* ═══════════════════════════════════════════
-       Workflow Drawer & Recording
-       ═══════════════════════════════════════════ */
-    .workflow-drawer {
-      flex-shrink: 0; border-top: 1px solid var(--border);
-      background: var(--bg-1); max-height: 0; overflow: hidden;
-      transition: max-height 0.4s cubic-bezier(0.16,1,0.3,1);
-    }
-    .workflow-drawer.open { max-height: 50vh; }
-    .workflow-inner { padding: 12px 10px; max-height: calc(50vh - 2px); overflow-y: auto; }
-    .workflow-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-    .workflow-head-text { font-size: 12px; font-weight: 600; color: var(--text-primary); }
-    .workflow-actions-bar { margin-bottom: 10px; }
-    .workflow-list { display: flex; flex-direction: column; gap: 6px; }
-    .workflow-empty { text-align: center; color: var(--text-muted); font-size: 11px; padding: 20px; }
-
-    .workflow-item {
-      display: flex; align-items: center; gap: 8px;
-      padding: 8px 10px; background: var(--bg-2);
-      border: 1px solid var(--border); border-radius: var(--radius-sm);
-      transition: all 0.2s;
-    }
-    .workflow-item:hover { background: var(--accent-bg); border-color: var(--border-accent); }
-    .workflow-item-info { flex: 1; min-width: 0; }
-    .workflow-item-name { font-size: 12px; font-weight: 500; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .workflow-item-meta { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
-    .workflow-item-btns { display: flex; gap: 2px; }
-    .wf-item-btn {
-      width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
-      background: transparent; border: none; border-radius: 4px;
-      color: var(--text-tertiary); cursor: pointer; transition: all 0.15s;
-    }
-    .wf-item-btn:hover { background: var(--bg-3); color: var(--text-secondary); }
-    .wf-item-btn.delete:hover { color: #f87171; }
-    .wf-item-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-
-    /* Workflow step details (collapsible) */
-    .workflow-item { flex-wrap: wrap; cursor: pointer; }
-    .workflow-step-list {
-      display: none; width: 100%; margin-top: 6px;
-      padding: 4px 0 2px 6px; border-top: 1px solid var(--border);
-    }
-    .workflow-item.expanded .workflow-step-list { display: block; }
-    .workflow-step-list ol {
-      margin: 0; padding: 0 0 0 18px;
-      list-style: decimal; font-size: 10px; color: var(--text-secondary);
-      line-height: 1.6;
-    }
-    .workflow-step-list li {
-      padding: 1px 0; white-space: nowrap;
-      display: flex; align-items: center; gap: 4px;
-    }
-    .workflow-step-list .step-text {
-      flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-    }
-    .step-actions { display: none; flex-shrink: 0; gap: 2px; }
-    .workflow-step-list li:hover .step-actions { display: flex; }
-    .step-action-btn {
-      width: 16px; height: 16px; padding: 0; border: none; border-radius: 3px;
-      background: transparent; color: var(--text-tertiary); cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-    }
-    .step-action-btn:hover { background: var(--bg-3); color: var(--text-secondary); }
-    .step-action-btn.remove:hover { color: #f87171; }
-    .step-action-btn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-    .workflow-item-meta .expand-arrow {
-      display: inline-block; transition: transform 0.2s;
-      font-size: 8px; margin-left: 4px;
-    }
-    .workflow-item.expanded .expand-arrow { transform: rotate(90deg); }
-
-    /* Recording bar */
-    .recording-bar {
-      flex-shrink: 0; height: 36px; padding: 0 12px;
-      display: flex; align-items: center; gap: 8px;
-      background: rgba(248,113,113,0.08); border-top: 1px solid rgba(248,113,113,0.15);
-    }
-    .recording-bar.hidden { display: none; }
-    .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #f87171; flex-shrink: 0; animation: rec-pulse 1s ease-in-out infinite; }
-    @keyframes rec-pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
-    .rec-label { flex: 1; font-size: 11px; font-weight: 500; color: #f87171; }
-    .rec-stop-btn {
-      padding: 3px 10px; font-size: 10px; font-weight: 500; border-radius: 4px;
-      background: rgba(248,113,113,0.15); color: #f87171; border: 1px solid rgba(248,113,113,0.2);
-      cursor: pointer; transition: all 0.15s;
-    }
-    .rec-stop-btn:hover { background: rgba(248,113,113,0.25); }
-
-    /* Replay paused bar */
-    .replay-paused-bar {
-      flex-shrink: 0; height: 36px; padding: 0 12px;
-      display: flex; align-items: center; gap: 8px;
-      background: rgba(251,191,36,0.08); border-top: 1px solid rgba(251,191,36,0.15);
-    }
-    .replay-paused-bar.hidden { display: none; }
-    .pause-label { flex: 1; font-size: 11px; font-weight: 500; color: var(--amber); }
-    .resume-btn {
-      padding: 3px 10px; font-size: 10px; font-weight: 500; border-radius: 4px;
-      background: rgba(251,191,36,0.15); color: var(--amber); border: 1px solid rgba(251,191,36,0.2);
-      cursor: pointer; transition: all 0.15s;
-    }
-    .resume-btn:hover { background: rgba(251,191,36,0.25); }
-
-    /* Param form overlay */
-    .param-overlay {
-      position: fixed; inset: 0;
-      background: rgba(0,0,0,0.45);
-      display: flex; align-items: center; justify-content: center;
-      z-index: 200;
-    }
-    .param-overlay.hidden { display: none; }
-    .param-popover {
-      background: var(--bg-1); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 16px; width: 280px;
-      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
-    }
-    .param-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin-bottom: 12px; }
-    .param-field { margin-bottom: 10px; }
-    .param-field label { display: block; font-size: 10px; font-weight: 500; color: var(--text-secondary); margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .param-field input {
-      width: 100%; padding: 6px 8px; font-size: 12px;
-      background: var(--bg-2); border: 1px solid var(--border); border-radius: 4px;
-      color: var(--text-primary); outline: none; box-sizing: border-box;
-    }
-    .param-field input:focus { border-color: var(--accent); }
-    .param-buttons { display: flex; gap: 8px; margin-top: 14px; }
-    .param-btn-run {
-      flex: 1; padding: 7px; font-size: 12px; font-weight: 500; border-radius: 6px;
-      background: var(--accent); color: #fff; border: none; cursor: pointer; transition: all 0.15s;
-    }
-    .param-btn-run:hover { background: var(--accent-light); }
-    .param-btn-cancel {
-      padding: 7px 12px; font-size: 12px; font-weight: 500; border-radius: 6px;
-      background: var(--bg-3); color: var(--text-secondary); border: 1px solid var(--border); cursor: pointer;
-    }
-
-    /* ═══════════════════════════════════════════
        Settings Drawer
        ═══════════════════════════════════════════ */
     .settings-drawer {
@@ -1238,16 +1100,22 @@
     }
     .settings-head-text { font-weight: 600; font-size: 12px; color: var(--text-secondary); }
 
-    .provider-tabs { display: flex; gap: 3px; margin-bottom: 10px; flex-wrap: wrap; }
+    .provider-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
     .provider-tab {
-      padding: 4px 9px; border: 1px solid var(--border);
-      border-radius: var(--radius-sm); background: var(--bg-root);
-      color: var(--text-tertiary); font-family: var(--sans);
-      font-size: 10px; font-weight: 600; cursor: pointer;
-      transition: all 0.2s; white-space: nowrap;
+      display: flex; flex-direction: column; gap: 2px;
+      padding: 8px 10px; border: 1px solid var(--border);
+      border-radius: var(--radius); background: var(--bg-root);
+      cursor: pointer; transition: all 0.18s; text-align: left;
     }
-    .provider-tab:hover { color: var(--text-secondary); border-color: var(--border-h); background: var(--bg-2); }
-    .provider-tab.selected { color: var(--accent-light); border-color: var(--border-accent); background: var(--accent-bg); }
+    .provider-tab:hover { border-color: var(--border-h); background: var(--bg-2); }
+    .provider-tab.selected { border-color: var(--accent); background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent); }
+    .provider-tab .pt-name {
+      font-family: var(--sans); font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .provider-tab.selected .pt-name { color: var(--accent-light); }
+    .provider-tab .pt-desc { font-family: var(--sans); font-size: 9px; font-weight: 500; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .provider-tab.selected .pt-desc { color: var(--accent-light); opacity: 0.85; }
 
     .provider-config { display: none; }
     .provider-config.active { display: block; }
@@ -1280,7 +1148,7 @@
     .field-row { display: flex; gap: 8px; }
     .field-row .field { flex: 1; }
 
-    .field-hint { font-size: 9px; color: var(--text-muted); margin-top: 2px; font-style: italic; }
+    .field-hint { font-size: 9px; color: var(--text-muted); margin-top: 2px; }
 
     .settings-actions {
       display: flex; gap: 6px;
@@ -1316,12 +1184,6 @@
       <div class="logo-text">WebAgent Labs</div>
     </div>
     <div class="header-actions">
-      <button class="hdr-btn" id="personalInfoBtn" title="Personal Info">
-        <span class="icon"><svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
-      </button>
-      <button class="hdr-btn" id="workflowBtn" title="Workflows">
-        <span class="icon"><svg viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 14l2 2 4-4"/></svg></span>
-      </button>
       <button class="hdr-btn" id="clearLogsBtn" title="Clear">
         <span class="icon"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></span>
       </button>
@@ -1382,74 +1244,50 @@
         <span class="settings-head-text">Configuration</span>
       </div>
 
+      <div class="provider-section-label" style="margin-top:0;padding-top:0;border-top:none">Choose your AI provider</div>
       <div class="provider-tabs" id="providerTabs">
-        <div class="provider-tab selected" data-provider="ollama_cloud">Ollama Cloud</div>
-        <div class="provider-tab" data-provider="ollama_local">Ollama Local</div>
-        <div class="provider-tab" data-provider="chatgpt">ChatGPT</div>
-        <div class="provider-tab" data-provider="claude">Claude</div>
-        <div class="provider-tab" data-provider="gemini">Gemini</div>
-        <div class="provider-tab" data-provider="deepseek">DeepSeek</div>
-        <div class="provider-tab" data-provider="grok">Grok</div>
-        <div class="provider-tab" data-provider="custom">Custom</div>
+        <div class="provider-tab selected" data-provider="ollama_cloud"><div class="pt-name">Ollama Cloud</div><div class="pt-desc">Free tier · easiest</div></div>
+        <div class="provider-tab" data-provider="ollama_local"><div class="pt-name">Ollama Local</div><div class="pt-desc">Runs on your machine</div></div>
+        <div class="provider-tab" data-provider="chatgpt"><div class="pt-name">ChatGPT</div><div class="pt-desc">OpenAI · your key</div></div>
+        <div class="provider-tab" data-provider="claude"><div class="pt-name">Claude</div><div class="pt-desc">Anthropic · your key</div></div>
+        <div class="provider-tab" data-provider="gemini"><div class="pt-name">Gemini</div><div class="pt-desc">Google · free tier</div></div>
+        <div class="provider-tab" data-provider="deepseek"><div class="pt-name">DeepSeek</div><div class="pt-desc">Low cost · your key</div></div>
+        <div class="provider-tab" data-provider="grok"><div class="pt-name">Grok</div><div class="pt-desc">xAI · your key</div></div>
+        <div class="provider-tab" data-provider="custom"><div class="pt-name">Custom</div><div class="pt-desc">Any OpenAI-compatible</div></div>
       </div>
 
       <div class="provider-config active" id="cfg-ollama_cloud">
         <div class="field"><label class="field-label">Endpoint</label><input class="field-input" data-cfg="ollama_cloud.endpoint" type="text" value="https://ollama.com" spellcheck="false" /></div>
         <div class="field"><label class="field-label">API Key</label><input class="field-input" data-cfg="ollama_cloud.apiKey" type="password" placeholder="Bearer token" /></div>
+        <div class="provider-section-label">Models</div>
         <div class="field-row">
           <div class="field">
             <label class="field-label">Primary Model</label>
             <select class="field-input" data-cfg="ollama_cloud.model" id="ollamaCloudModel">
-              <option value="qwen3-coder-next:cloud">kimi-k2.6:cloud</option>
-              <option value="gpt-oss:120b-cloud">gpt-oss:120b-cloud</option>
-              <option value="glm-4.6:cloud">minimax-m2.7:cloud</option>
-              <option value="gemini-3-flash-preview:cloud">gemini-3-flash-preview:cloud</option>
               <option value="gemma4:31b-cloud">gemma4:31b-cloud</option>
+              <option value="gpt-oss:120b-cloud">gpt-oss:120b-cloud</option>
+              <option value="kimi-k2.6:cloud">kimi-k2.6:cloud</option>
+              <option value="gemini-3-flash-preview:cloud">gemini-3-flash-preview:cloud</option>
+              <option value="minimax-m2.7:cloud">minimax-m2.7:cloud</option>
               <option value="qwen3.6:35b-a3b-bf16">qwen3.6:35b-a3b-bf16</option>
-              <option value="__custom__">Custom</option>
+              <option value="__custom__">Custom (type your own)</option>
             </select>
             <input class="field-input hidden" id="ollamaCloudModelCustom" type="text" placeholder="Enter model name" spellcheck="false" style="margin-top:4px" />
           </div>
           <div class="field">
             <label class="field-label">Vision Model</label>
             <select class="field-input" data-cfg="ollama_cloud.visionModel" id="ollamaCloudVisionModel">
-              <option value="kimi-k2.6:cloud">kimi-k2.6:cloud</option>
-              <option value="qwen3.5:397b-cloud">qwen3.5:397b-cloud</option>
-              <option value="ministral-3:14b-cloud">ministral-3:14b-cloud</option>
-              <option value="devstral-small-2:24b-cloud">devstral-small-2:24b-cloud</option>
-              <option value="gemma3:27b-cloud">gemma3:27b-cloud</option>
-              <option value="deepseek-v4-flash:cloud">deepseek-v4-flash:cloud</option>
-              <option value="deepseek-v4-pro:cloud">deepseek-v4-pro:cloud</option>
               <option value="gemma4:31b-cloud">gemma4:31b-cloud</option>
+              <option value="gemma3:27b-cloud">gemma3:27b-cloud</option>
+              <option value="qwen3.5:397b-cloud">qwen3.5:397b-cloud</option>
+              <option value="kimi-k2.6:cloud">kimi-k2.6:cloud</option>
               <option value="qwen3.6:35b-a3b-bf16">qwen3.6:35b-a3b-bf16</option>
-              <option value="__custom__">Custom</option>
+              <option value="__custom__">Custom (type your own)</option>
             </select>
             <input class="field-input hidden" id="ollamaCloudVisionModelCustom" type="text" placeholder="Enter model name" spellcheck="false" style="margin-top:4px" />
           </div>
         </div>
-        <div class="field-row">
-          <div class="field">
-            <label class="field-label">Chat Model</label>
-            <select class="field-input" data-cfg="ollama_cloud.chatModel" id="ollamaCloudChatModel">
-              <option value="gemma4:31b-cloud">gemma4:31b-cloud</option>
-              <option value="kimi-k2.6:cloud">kimi-k2.6:cloud</option>
-              <option value="gpt-oss:120b-cloud">gpt-oss:120b-cloud</option>
-              <option value="minimax-m2.7:cloud">minimax-m2.7:cloud</option>
-              <option value="glm-5:cloud">glm-5:cloud</option>
-              <option value="gemini-3-flash-preview:cloud">gemini-3-flash-preview:cloud</option>
-              <option value="deepseek-v3.2:cloud">deepseek-v3.2:cloud</option>
-              <option value="deepseek-v4-flash:cloud">deepseek-v4-flash:cloud</option>
-              <option value="deepseek-v4-pro:cloud">deepseek-v4-pro:cloud</option>
-              <option value="qwen3.5:397b-cloud">qwen3.5:397b-cloud</option>
-              <option value="ministral-3:14b-cloud">ministral-3:14b-cloud</option>
-              <option value="devstral-small-2:24b-cloud">devstral-small-2:24b-cloud</option>
-              <option value="gemma3:27b-cloud">gemma3:27b-cloud</option>
-              <option value="qwen3.6:35b-a3b-bf16">qwen3.6:35b-a3b-bf16</option>
-              <option value="__custom__">Custom</option>
-            </select>
-            <input class="field-input hidden" id="ollamaCloudChatModelCustom" type="text" placeholder="Enter model name" spellcheck="false" style="margin-top:4px" />
-          </div>
-        </div>
+        <div class="field-hint">Chat replies use your Primary Model automatically — no separate chat model needed.</div>
       </div>
 
       <div class="provider-config" id="cfg-ollama_local">
@@ -1512,20 +1350,6 @@
         <div class="field-hint">Works with any OpenAI-compatible API (LiteLLM, vLLM, Together, Groq, Fireworks, etc.)</div>
       </div>
 
-      <div class="provider-section-label" style="margin-top:10px">Speech-to-Text (Voice Mode)</div>
-      <div class="field">
-        <label class="field-label">Transcription Engine</label>
-        <select class="field-input" id="cfgSttEngine">
-          <option value="chrome">Browser (Chrome) — default, free</option>
-          <option value="groq">Groq Whisper API — works in Brave</option>
-        </select>
-        <div class="field-hint">Chrome's built-in speech is used by default. Choose Groq if you're on Brave or want higher-accuracy Whisper transcription.</div>
-      </div>
-      <div class="field">
-        <label class="field-label">Groq API Key</label>
-        <input class="field-input" id="cfgGroqKey" type="password" placeholder="gsk_…" spellcheck="false" autocomplete="off" />
-        <div class="field-hint">Free key from console.groq.com. Stored locally on your device only. Audio clips are sent to Groq for transcription when Groq is selected (or auto-used in Brave).</div>
-      </div>
 
       <div class="provider-section-label" style="margin-top:10px">General</div>
       <div class="field-row">
@@ -1534,95 +1358,17 @@
         <div class="field"><label class="field-label">Timeout (ms)</label><input class="field-input" id="cfgTimeout" type="number" min="5000" max="120000" step="1000" value="100000" /></div>
         <div class="field"><label class="field-label">Max Time (s)</label><input class="field-input" id="cfgWallTimeout" type="number" min="30" max="600" step="30" value="300" /></div>
       </div>
+      <div class="field" style="margin-top:8px">
+        <label class="field-label" style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" id="cfgFloatingAssistant" checked style="width:auto;margin:0" />
+          Show floating assistant on web pages
+        </label>
+        <div class="field-hint">A small button at the bottom-right of pages to summarize them. Doesn't appear on browser/internal pages.</div>
+      </div>
 
       <div class="settings-actions">
         <button class="btn-cfg primary" id="saveBtn">Save</button>
         <button class="btn-cfg ghost" id="closeCfgBtn">Cancel</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Workflow Drawer -->
-  <div class="workflow-drawer" id="workflowDrawer">
-    <div class="workflow-inner">
-      <div class="workflow-head">
-        <span class="workflow-head-text">Workflows</span>
-        <button class="hdr-btn" id="closeWorkflowBtn" title="Close">
-          <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
-        </button>
-      </div>
-      <div class="workflow-actions-bar">
-        <button class="btn-cfg primary" id="recordBtn" style="width:100%">
-          <svg viewBox="0 0 24 24" width="12" height="12" style="fill:currentColor;stroke:none;margin-right:4px;vertical-align:-1px"><circle cx="12" cy="12" r="6"/></svg>
-          Start Recording
-        </button>
-      </div>
-      <div class="workflow-list" id="workflowList">
-        <div class="workflow-empty" id="workflowEmpty">No saved workflows yet. Start recording to create one.</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Personal Info Drawer -->
-  <div class="personal-info-drawer" id="personalInfoDrawer">
-    <div class="personal-info-inner">
-      <div class="personal-info-head">
-        <span class="personal-info-head-text">Personal Info</span>
-        <button class="hdr-btn" id="closePersonalInfoBtn" title="Close">
-          <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
-        </button>
-      </div>
-      <div class="personal-info-hint">Stored locally only. Used to auto-fill forms when you ask the agent.</div>
-      <div class="personal-info-fields">
-        <div class="field-row">
-          <div class="field"><label class="field-label">Name</label><input class="field-input" data-pinfo="name" type="text" placeholder="Full name" spellcheck="false" /></div>
-          <div class="field"><label class="field-label">Age</label><input class="field-input" data-pinfo="age" type="text" placeholder="e.g. 25" /></div>
-        </div>
-        <div class="field-row">
-          <div class="field"><label class="field-label">Sex</label>
-            <select class="field-input" data-pinfo="sex"><option value="">--</option><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select>
-          </div>
-          <div class="field"><label class="field-label">Father's Name</label><input class="field-input" data-pinfo="fatherName" type="text" spellcheck="false" /></div>
-        </div>
-        <div class="field-row">
-          <div class="field"><label class="field-label">Mother's Name</label><input class="field-input" data-pinfo="motherName" type="text" spellcheck="false" /></div>
-        </div>
-        <div class="field"><label class="field-label">Address</label><textarea class="field-input" data-pinfo="address" rows="2" placeholder="Full address" spellcheck="false"></textarea></div>
-        <div class="provider-section-label">Custom Fields</div>
-        <div class="field-row"><div class="field" style="flex:0.4"><input class="field-input" data-pinfo-label="0" placeholder="Label" /></div><div class="field" style="flex:0.6"><input class="field-input" data-pinfo-value="0" placeholder="Value" /></div></div>
-        <div class="field-row"><div class="field" style="flex:0.4"><input class="field-input" data-pinfo-label="1" placeholder="Label" /></div><div class="field" style="flex:0.6"><input class="field-input" data-pinfo-value="1" placeholder="Value" /></div></div>
-        <div class="field-row"><div class="field" style="flex:0.4"><input class="field-input" data-pinfo-label="2" placeholder="Label" /></div><div class="field" style="flex:0.6"><input class="field-input" data-pinfo-value="2" placeholder="Value" /></div></div>
-        <div class="field-row"><div class="field" style="flex:0.4"><input class="field-input" data-pinfo-label="3" placeholder="Label" /></div><div class="field" style="flex:0.6"><input class="field-input" data-pinfo-value="3" placeholder="Value" /></div></div>
-        <div class="field-row"><div class="field" style="flex:0.4"><input class="field-input" data-pinfo-label="4" placeholder="Label" /></div><div class="field" style="flex:0.6"><input class="field-input" data-pinfo-value="4" placeholder="Value" /></div></div>
-      </div>
-      <div class="settings-actions">
-        <button class="btn-cfg primary" id="savePersonalInfoBtn">Save</button>
-        <button class="btn-cfg ghost" id="cancelPersonalInfoBtn">Cancel</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Recording Bar -->
-  <div class="recording-bar hidden" id="recordingBar">
-    <div class="rec-dot"></div>
-    <span class="rec-label">Recording... <span id="recStepCount">0</span> steps</span>
-    <button class="rec-stop-btn" id="stopRecordBtn">Stop</button>
-  </div>
-
-  <!-- Replay Paused Bar -->
-  <div class="replay-paused-bar hidden" id="replayPausedBar">
-    <span class="pause-label" id="pauseLabel">Paused</span>
-    <button class="resume-btn" id="resumeReplayBtn">Resume</button>
-  </div>
-
-  <!-- Param Form Overlay -->
-  <div class="param-overlay hidden" id="paramOverlay">
-    <div class="param-popover">
-      <div class="param-title" id="paramTitle">Workflow Parameters</div>
-      <div id="paramFields"></div>
-      <div class="param-buttons">
-        <button class="param-btn-cancel" id="paramCancelBtn">Cancel</button>
-        <button class="param-btn-run" id="paramRunBtn">Run Workflow</button>
       </div>
     </div>
   </div>

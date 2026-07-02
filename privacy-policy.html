@@ -42,8 +42,6 @@
     <p>The following data is stored in your browser's local storage (<code>chrome.storage.local</code>) and never leaves your device unless you explicitly trigger an action that requires an LLM call:</p>
     <ul>
       <li><strong>Settings & API Keys</strong> — your chosen LLM provider, endpoint URLs, API keys, and model preferences.</li>
-      <li><strong>Personal Info</strong> — name, address, and custom fields you optionally save for form-filling. Only used when you ask the agent to fill a form.</li>
-      <li><strong>Workflows</strong> — recorded browser action sequences (clicks, typing, navigation) that you save for replay.</li>
       <li><strong>Chat History</strong> — conversation messages within the current session only. Not persisted across sessions.</li>
     </ul>
 
@@ -53,7 +51,6 @@
       <li><strong>Page content</strong> — text extracted from the current web page (for chat and agent modes).</li>
       <li><strong>Screenshots</strong> — page screenshots sent to vision-capable models when the agent escalates to visual understanding.</li>
       <li><strong>Your prompt/goal</strong> — the text you type to instruct the agent.</li>
-      <li><strong>Personal info</strong> — only when you explicitly ask the agent to fill a form, and only the fields relevant to that form.</li>
     </ul>
     <p>Data is sent to whichever provider you configure in Settings:</p>
     <ul>
@@ -71,12 +68,7 @@
     <h2>Voice Mode</h2>
     <p>WebAgent Labs includes an optional, hands-free <strong>Voice Mode</strong> that is <strong>off by default</strong> and only active while you toggle it on. When enabled:</p>
     <ul>
-      <li><strong>Speech-to-text (listening)</strong> uses one of two transcription engines you choose in <em>Settings → Speech-to-Text</em>:
-        <ul>
-          <li><strong>Browser (default).</strong> Uses your browser's built-in <code>SpeechRecognition</code> API. In Chrome and most Chromium browsers this <strong>streams your microphone audio to Google's speech-recognition servers</strong> for transcription, governed by <a href="https://policies.google.com/privacy" target="_blank">Google's Privacy Policy</a>.</li>
-          <li><strong>Groq Whisper (optional — used automatically on Brave, which disables the built-in engine for privacy).</strong> Records a short audio clip of your speech and sends it to <strong>Groq's transcription API</strong>, governed by <a href="https://groq.com/privacy-policy/" target="_blank">Groq's Privacy Policy</a>. This engine is used only if you select it and provide a Groq API key, which is stored locally on your device.</li>
-        </ul>
-        In either case, audio is sent only to produce a text transcript. WebAgent Labs itself does not store, log, or transmit your audio anywhere, and no audio is sent when Voice Mode is off.</li>
+      <li><strong>Speech-to-text (listening)</strong> uses your browser's built-in <code>SpeechRecognition</code> API. In Chrome and most Chromium browsers this <strong>streams your microphone audio to Google's speech-recognition servers</strong> for transcription, governed by <a href="https://policies.google.com/privacy" target="_blank">Google's Privacy Policy</a>. (Voice Mode is <strong>not available in Brave</strong>, which disables this service for privacy.) Audio is sent only to produce a text transcript. WebAgent Labs itself does not store, log, or transmit your audio anywhere, and no audio is sent when Voice Mode is off.</li>
       <li><strong>Text-to-speech (the agent speaking back)</strong> uses the browser's <code>SpeechSynthesis</code> API, which runs <strong>fully on-device</strong> — no audio leaves your machine.</li>
       <li>The transcribed text is then handled exactly like text you type: classified as a chat question or an agent command and sent only to the LLM provider you configured.</li>
       <li>Microphone access is requested at runtime via a standard browser permission prompt. You can revoke it at any time in your browser's site settings. Turning Voice Mode off stops all microphone listening immediately.</li>
@@ -101,9 +93,9 @@
 
       <li><strong>scripting</strong> — required to inject the WebAgent Labs content script into the user's current tab. When the user issues a goal, asks a page-aware question, <code>chrome.scripting.executeScript</code> is used to (a) inject the content script that enumerates interactive page elements (buttons, links, inputs, dropdowns, including shadow-DOM elements) for the LLM to reason about, and (b) execute the chosen actions — click, type, select, scroll, navigate — back on the page. Injection happens only on user-initiated flows. The extension never injects scripts on background tabs, on undirected tabs, or runs remote or dynamically-fetched code.</li>
 
-      <li><strong>storage</strong> — required to persist user data locally via <code>chrome.storage.local</code>. The extension stores: (1) user settings — chosen LLM provider, endpoint URL, API keys, and model preferences across the 8 supported providers; (2) the Personal Info Vault — name, age, address, and custom fields the user opts to save for form-filling; (3) saved Workflows — recorded action sequences; (4) the active chat session's messages. All data stays in the user's browser — nothing is transmitted to any WebAgent Labs-controlled server, and there is no such server. <code>chrome.storage.sync</code> is not used, so data never leaves the device.</li>
+      <li><strong>storage</strong> — required to persist user data locally via <code>chrome.storage.local</code>. The extension stores: (1) user settings — chosen LLM provider, endpoint URL, API keys, and model preferences across the 8 supported providers; and (2) the active chat session's messages. All data stays in the user's browser — nothing is transmitted to any WebAgent Labs-controlled server, and there is no such server. <code>chrome.storage.sync</code> is not used, so data never leaves the device.</li>
 
-      <li><strong>sidePanel</strong> — required because WebAgent Labs's entire user interface is delivered as a Chrome Side Panel. <code>chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})</code> is called once at startup so that clicking the WebAgent Labs toolbar icon opens <code>sidepanel/sidepanel.html</code>, which hosts the chat view, agent action log, workflow controls, Personal Info Vault, and Settings. The side panel is the only UI surface the extension uses — no popup, no content-script overlay, no injected iframe. Opening is always user-initiated.</li>
+      <li><strong>sidePanel</strong> — required because WebAgent Labs's entire user interface is delivered as a Chrome Side Panel. <code>chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})</code> is called once at startup so that clicking the WebAgent Labs toolbar icon opens <code>sidepanel/sidepanel.html</code>, which hosts the chat view, agent action log, and Settings. The side panel is the only UI surface the extension uses — no popup, no content-script overlay, no injected iframe. Opening is always user-initiated.</li>
 
       <li><strong>tabs</strong> — required because Agent Mode does more than read the active tab. <code>chrome.tabs.create</code> opens a usable tab when the user's current page is a restricted browser page (e.g. a new-tab or <code>chrome://</code> page) where the agent cannot operate — Agent Mode otherwise runs on the user's current tab; <code>chrome.tabs.update</code> navigates the agent's working tab; <code>chrome.tabs.remove</code> closes the working tab when a task is aborted; <code>chrome.tabs.sendMessage</code> carries the message channel between side panel, service worker, and content script; <code>chrome.tabs.query</code>, <code>chrome.tabs.get</code>, and <code>chrome.tabs.onUpdated</code> read tab metadata (URL, title) and detect navigation completion. Used only on tabs related to the user's running task. The extension never enumerates, monitors, or reads content from unrelated tabs.</li>
 
@@ -126,14 +118,14 @@
     <h2>Limited Use of User Data</h2>
     <p>WebAgent Labs's use of information received from any user data, including any data accessed via the user's browser session or via any provider API, will adhere to the <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use" target="_blank">Chrome Web Store User Data Policy — Limited Use requirements</a>. Specifically:</p>
     <ul>
-      <li>User data is used <strong>only</strong> to provide and improve the user-facing features of WebAgent Labs (agent task execution, chat over page content, form-fill assistance, workflow record/replay).</li>
+      <li>User data is used <strong>only</strong> to provide and improve the user-facing features of WebAgent Labs (agent task execution, chat over page content, and page summarization).</li>
       <li>User data is <strong>not</strong> transferred to third parties except as necessary to provide or improve user-facing features (i.e. only to the LLM provider <em>you</em> explicitly configure), to comply with applicable law, or as part of a merger, acquisition, or sale of assets with the user's explicit consent.</li>
       <li>User data is <strong>not</strong> used or transferred for serving advertising, including retargeting, personalized, or interest-based advertising.</li>
       <li>Humans (including the developer) do <strong>not</strong> read user data unless we have the user's affirmative agreement for specific data, the data is necessary for security purposes (e.g. investigating abuse), or the data is required to be disclosed by law.</li>
     </ul>
 
     <h2>Security</h2>
-    <p>All settings, API keys, personal information, recorded workflows are stored in <code>chrome.storage.local</code>, which is sandboxed per-extension by the browser and encrypted at rest on supported platforms. WebAgent Labs never transmits this data to any first-party server. Network traffic from the extension goes only to the LLM provider endpoint you configured, over HTTPS.</p>
+    <p>All settings, API keys, and current-session chat history are stored in <code>chrome.storage.local</code>, which is sandboxed per-extension by the browser and encrypted at rest on supported platforms. WebAgent Labs never transmits this data to any first-party server. Network traffic from the extension goes only to the LLM provider endpoint you configured, over HTTPS.</p>
     <p><strong>API key safety is your responsibility.</strong> The API keys you paste into Settings may be tied to billing accounts at OpenAI, Anthropic, Google, xAI, DeepSeek, or other providers. Treat these keys as you would a password:</p>
     <ul>
       <li>Do not share screenshots of the Settings panel that show your keys.</li>
@@ -146,8 +138,6 @@
     <ul>
       <li>You can delete all stored data by removing the extension or clearing extension storage.</li>
       <li>You can use Ollama Local to keep all LLM processing on your own machine with zero external data transfer.</li>
-      <li>Personal info fields are optional — you don't have to fill them.</li>
-      <li>You can delete individual workflows from the sidebar.</li>
     </ul>
 
     <h2>Disclaimer of Liability</h2>

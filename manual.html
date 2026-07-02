@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WebAgent Labs — User Manual</title>
-  <meta name="description" content="The complete WebAgent Labs user manual: install, choose a provider, Agent Mode, Chat, Voice Mode, Workflows, the Personal Info Vault, settings, and troubleshooting.">
+  <meta name="description" content="The complete WebAgent Labs user manual: install, choose a provider, Agent Mode, Chat, Voice Mode, the in-page assistant, settings, and troubleshooting.">
   <link rel="icon" type="image/png" href="icons/icon128.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -48,8 +48,6 @@
             <li><a href="#m-agent">Using Agent Mode</a></li>
             <li><a href="#m-chat">Using Chat Mode (Quick &amp; Pro)</a></li>
             <li><a href="#m-voice">Using Voice Mode</a></li>
-            <li><a href="#m-workflows">Recording &amp; replaying Workflows</a></li>
-            <li><a href="#m-vault">The Personal Info Vault</a></li>
             <li><a href="#m-vision">Vision Escalation explained</a></li>
             <li><a href="#m-settings">Settings reference</a></li>
             <li><a href="#m-prompting">Tips for best results</a></li>
@@ -162,72 +160,20 @@
             <li>Just talk. The voice bar shows what's happening: <strong>Listening</strong> → <strong>Thinking</strong> → <strong>Working</strong> (if it's running a task) → <strong>Speaking</strong> → back to Listening.</li>
             <li>Click the mic again (or the ✕ on the bar) to turn it off.</li>
           </ol>
-          <h4>Transcription engine (important for Brave)</h4>
-          <p>Speech-to-text has two engines, set under <strong>Settings → Speech-to-Text</strong>:</p>
-          <ul>
-            <li><strong>Browser (Chrome)</strong> — the default. Free, uses the browser's built-in speech recognition.</li>
-            <li><strong>Groq Whisper</strong> — higher accuracy, and the option for <strong>Brave</strong>, which disables the built-in engine for privacy. Paste a free key from <a href="https://console.groq.com" target="_blank">console.groq.com</a>. On Brave, WebAgent Labs uses this automatically once a key is set.</li>
-          </ul>
+          <h4>Browser support (not available in Brave)</h4>
+          <p>Voice Mode uses your browser's built-in speech recognition. It works in <strong>Chrome</strong> and <strong>Edge</strong>. It is <strong>not available in Brave</strong>, which disables the speech-recognition service for privacy — clicking the mic there just shows a message asking you to switch to Chrome or Edge.</p>
           <h4>Good to know</h4>
           <ul>
             <li>While the agent is working, the mic is paused (bar shows <strong>Working</strong>) so it never mishears the task narration — it resumes listening the moment the task finishes.</li>
             <li>It remembers your recent voice turns, including actions it performed, so follow-ups like "what did you just do?" work.</li>
             <li>Text-to-speech runs on your device. URLs, markdown, and emojis are stripped so replies sound natural.</li>
           </ul>
-          <div class="callout-tip"><strong>Privacy:</strong> text-to-speech is on-device. Speech-to-text sends your microphone audio to a transcription service — Google's speech backend (Browser engine) or Groq (Groq Whisper engine). No audio is stored by WebAgent Labs.</div>
-        </div>
-
-        <!-- 7. Workflows -->
-        <div class="manual-section" id="m-workflows">
-          <h3><span class="num">6</span>Recording &amp; replaying Workflows</h3>
-          <p>Workflows record a sequence of browser actions (clicks, typing, navigation) once, then replay them with a single click. Best for repetitive tasks where the actions are identical every time.</p>
-          <h4>To record a workflow</h4>
-          <ol>
-            <li>Open the side panel and click the <strong>Workflows</strong> button.</li>
-            <li>Click <strong>Start Recording</strong>.</li>
-            <li>Perform the task — clicks, typing, and navigation are captured across tabs.</li>
-            <li>Click <strong>Stop</strong>, give the workflow a name, save.</li>
-          </ol>
-          <h4>To replay a workflow</h4>
-          <ol>
-            <li>Open the Workflows panel.</li>
-            <li>Click <strong>Play</strong> on any saved workflow.</li>
-            <li>Use <strong>Pause</strong> / <strong>Resume</strong> mid-playback if needed.</li>
-          </ol>
-          <h4>Best use cases</h4>
-          <ul>
-            <li>Daily startup routine — open Gmail, Slack, Notion, Calendar in one click</li>
-            <li>Job board sweeps — open LinkedIn Jobs, Indeed, HN Who's Hiring with your filters</li>
-            <li>Standup setup — open Jira, meeting link, Slack channel</li>
-            <li>Daily portfolio checks across multiple sites</li>
-          </ul>
-          <div class="callout-warn"><strong>Workflows replay exactly what you recorded.</strong> Don't use them for tasks where decisions are needed (use Agent Mode instead) or for sites whose structure changes often.</div>
-        </div>
-
-        <!-- 8. Personal Info Vault -->
-        <div class="manual-section" id="m-vault">
-          <h3><span class="num">7</span>The Personal Info Vault</h3>
-          <p>Save your details once. The agent uses them to fill forms on demand — only when you explicitly ask for a form-related task.</p>
-          <h4>To set up</h4>
-          <ol>
-            <li>Click the <strong>Personal Info</strong> (person) icon in the side panel header.</li>
-            <li>Fill in any of: Name, Age, Sex, Father's Name, Mother's Name, Address, plus up to 5 custom fields (label + value).</li>
-            <li>Click <strong>Save</strong>. Data is stored locally in <code>chrome.storage.local</code>, never sent anywhere unless the agent uses it for a form fill.</li>
-          </ol>
-          <h4>When the vault is sent to the LLM</h4>
-          <p>Only when your goal contains form-related keywords like: <code>fill</code>, <code>form</code>, <code>complete</code>, <code>enter</code>, <code>register</code>, <code>signup</code>, <code>apply</code>, <code>application</code>, <code>checkout</code>, <code>booking</code>, <code>my name</code>, <code>my address</code>, <code>my info</code>, etc.</p>
-          <p>If the keyword check doesn't match, the vault is <strong>never</strong> added to the LLM prompt — for example, "summarize this article" or "research Hanta virus" will never include your personal info.</p>
-          <h4>Modes that never see your vault</h4>
-          <ul>
-            <li>Chat Mode (Quick or Pro)</li>
-            <li>Workflow replay</li>
-          </ul>
-          <p>Only Agent Mode + keyword match = vault sent.</p>
+          <div class="callout-tip"><strong>Privacy:</strong> text-to-speech is on-device. Speech-to-text uses your browser's built-in speech service (Google's speech backend on Chromium) to transcribe your microphone audio. No audio is stored by WebAgent Labs.</div>
         </div>
 
         <!-- 9. Vision Escalation -->
         <div class="manual-section" id="m-vision">
-          <h3><span class="num">8</span>Vision Escalation explained</h3>
+          <h3><span class="num">6</span>Vision Escalation explained</h3>
           <p>When DOM-based actions fail, WebAgent Labs automatically climbs a 4-tier ladder. You don't trigger this manually — the agent escalates on its own when it detects it's stuck.</p>
           <ol>
             <li><strong>Tier 1 — DOM Analysis.</strong> Default. The agent reads the page's interactive elements and picks one. Fast and token-efficient.</li>
@@ -241,7 +187,7 @@
 
         <!-- 10. Settings reference -->
         <div class="manual-section" id="m-settings">
-          <h3><span class="num">9</span>Settings reference</h3>
+          <h3><span class="num">7</span>Settings reference</h3>
           <p>Open the gear icon in the side panel header.</p>
           <ul>
             <li><strong>Provider</strong> — which LLM service to use. Default: Ollama Cloud.</li>
@@ -251,14 +197,13 @@
             <li><strong>LLM Timeout</strong> — max wait per LLM call, in ms. Default: 100000 (100 s). Raise for slow models.</li>
             <li><strong>Wall Timeout</strong> — max total task duration, in ms. Default: 300000 (5 min).</li>
             <li><strong>Chat Mode default</strong> — pill defaults to Pro. Change to Quick if you want text-only by default.</li>
-            <li><strong>Speech-to-Text Engine</strong> (Voice Mode) — Browser (Chrome) by default, or <strong>Groq Whisper</strong> for higher accuracy and for Brave. Auto-used on Brave once a key is set.</li>
-            <li><strong>Groq API Key</strong> — stored locally; required only when the Groq Whisper engine is selected. Free key at <a href="https://console.groq.com" target="_blank">console.groq.com</a>.</li>
+            <li><strong>Voice Mode</strong> — uses the browser's built-in speech recognition (Chrome/Edge). Not available in Brave.</li>
           </ul>
         </div>
 
         <!-- 11. Tips -->
         <div class="manual-section" id="m-prompting">
-          <h3><span class="num">10</span>Tips for best results</h3>
+          <h3><span class="num">8</span>Tips for best results</h3>
           <p>The accuracy of any AI agent is a function of two things you control: how specifically you prompt it, and which model you point it at.</p>
           <h4>Prompting</h4>
           <ul>
@@ -279,7 +224,7 @@
 
         <!-- 12. Troubleshooting -->
         <div class="manual-section" id="m-troubleshoot">
-          <h3><span class="num">11</span>Troubleshooting</h3>
+          <h3><span class="num">9</span>Troubleshooting</h3>
 
           <h4>"Ollama Cloud rejected the request (403)"</h4>
           <p>Your API key is missing, invalid, or has been rate-limited. Fix:</p>
@@ -301,9 +246,6 @@
             <li>Make sure a Vision Model is configured so vision escalation can fire.</li>
           </ul>
 
-          <h4>Agent ignores my personal info on a form</h4>
-          <p>The vault is only sent when your goal includes form-related keywords. Try rephrasing: "<em>fill</em> this <em>form</em> with my saved info" instead of "do this for me."</p>
-
 
           <h4>Side panel won't open</h4>
           <p>Click the puzzle icon in your browser toolbar → pin WebAgent Labs. Then click its icon directly.</p>
@@ -311,7 +253,7 @@
 
         <!-- 13. Shortcuts -->
         <div class="manual-section" id="m-shortcuts">
-          <h3><span class="num">12</span>Keyboard shortcuts</h3>
+          <h3><span class="num">10</span>Keyboard shortcuts</h3>
           <ul>
             <li><kbd>Enter</kbd> in the input → smart send (auto-routes to Chat or Agent)</li>
             <li><kbd>Ctrl</kbd> + <kbd>Enter</kbd> in the input → force an Agent task</li>

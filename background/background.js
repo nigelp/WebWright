@@ -35,6 +35,13 @@ self.addEventListener("unhandledrejection", (event) => {
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
+// Warm agentState with the saved config the moment the service worker starts, so
+// any LLM call that races ahead of an explicit loadConfig() still has a valid
+// endpoint/model — prevents "Failed to fetch" on a cold MV3 worker. (loadConfig is
+// hoisted; it suspends at its first await, after this module finishes evaluating.)
+loadConfig().catch(() => {});
+chrome.runtime.onStartup.addListener(() => { loadConfig().catch(() => {}); });
+
 /* ───────────────────────────────────────────
  * Agent State
  * ─────────────────────────────────────────── */
@@ -58,7 +65,6 @@ const agentState = {
   apiKey: "",
   model: "",
   visionModel: "",
-  chatModel: "",
 
 };
 
@@ -306,9 +312,8 @@ const PROVIDER_DEFAULTS = {
   ollama_cloud: {
     endpoint: "https://ollama.com",
     apiKey: "",
-    model: "gpt-oss:120b-cloud",
-    visionModel: "gemma4:31b-cloud",
-    chatModel: "gemma4:31b-cloud"
+    model: "gemma4:31b-cloud",
+    visionModel: "gemma4:31b-cloud"
   },
   ollama_local: {
     endpoint: "http://localhost:11434",
@@ -357,8 +362,7 @@ const DEFAULT_CONFIG = {
   interStepDelay: 2000,
   llmTimeout: 100000,
   wallTimeout: 300000,
-  sttEngine: "chrome",   // "chrome" (browser Web Speech) | "groq" (Whisper API)
-  groqApiKey: ""         // used only when sttEngine === "groq" (or auto-fallback in Brave)
+  floatingAssistant: true // show the in-page floating "Summarize this page" ball
 };
 
 /* ───────────────────────────────────────────
@@ -389,67 +393,6 @@ async function pushHistoryQueue(entry) {
 }
 
 /* ───────────────────────────────────────────
- * Workflow Recording & Replay State
- * ─────────────────────────────────────────── */
-
-const WORKFLOWS_KEY = "savedWorkflows";
-const PERSONAL_INFO_KEY = "webwright_personal_info";
-const MAX_WORKFLOWS = 10;
-
-const workflowState = {
-  recording: false,
-  recordingTabId: null,
-  currentRecording: [],     // array of step objects being recorded
-  replaying: false,
-  replayWorkflowId: null,
-  replayStep: 0,
-  replayTotal: 0,
-  replayTabId: null,
-  replayAborted: false,
-  replayPaused: false,
-  replayParamValues: {}     // user-provided param overrides for replay
-};
-
-function isSameElement(fp1, fp2) {
-  if (!fp1 || !fp2) return false;
-  if (fp1.selectors && fp2.selectors) {
-    if (fp1.selectors.id && fp2.selectors.id)
-      return fp1.selectors.id === fp2.selectors.id;
-    if (fp1.selectors.cssPath && fp2.selectors.cssPath)
-      return fp1.selectors.cssPath === fp2.selectors.cssPath;
-  }
-  return false;
-}
-
-async function loadWorkflows() {
-  try {
-    const result = await chrome.storage.local.get(WORKFLOWS_KEY);
-    return result[WORKFLOWS_KEY] || [];
-  } catch { return []; }
-}
-
-async function saveWorkflow(workflow) {
-  const workflows = await loadWorkflows();
-  const idx = workflows.findIndex(w => w.id === workflow.id);
-  if (idx >= 0) {
-    workflows[idx] = workflow;
-  } else {
-    if (workflows.length >= MAX_WORKFLOWS) {
-      workflows.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-      workflows.shift(); // remove oldest
-    }
-    workflows.push(workflow);
-  }
-  await chrome.storage.local.set({ [WORKFLOWS_KEY]: workflows });
-}
-
-async function deleteWorkflow(workflowId) {
-  const workflows = await loadWorkflows();
-  const filtered = workflows.filter(w => w.id !== workflowId);
-  await chrome.storage.local.set({ [WORKFLOWS_KEY]: filtered });
-}
-
-/* ───────────────────────────────────────────
  * Config Load / Save
  * ─────────────────────────────────────────── */
 
@@ -464,8 +407,7 @@ async function loadConfig() {
       interStepDelay: stored.interStepDelay || DEFAULT_CONFIG.interStepDelay,
       llmTimeout: stored.llmTimeout || DEFAULT_CONFIG.llmTimeout,
       wallTimeout: stored.wallTimeout || DEFAULT_CONFIG.wallTimeout,
-      sttEngine: stored.sttEngine || DEFAULT_CONFIG.sttEngine,
-      groqApiKey: stored.groqApiKey || DEFAULT_CONFIG.groqApiKey
+      floatingAssistant: stored.floatingAssistant !== false
     };
     if (stored.providers) {
       for (const key of Object.keys(cfg.providers)) {
@@ -511,8 +453,6 @@ function applyConfig(cfg) {
   }
   // Store apiFormat for custom provider routing in callLLM
   agentState.apiFormat = p.apiFormat || "";
-  // Chat model — falls back to primary model if not set
-  agentState.chatModel = p.chatModel || agentState.model;
 }
 
 /* ───────────────────────────────────────────
@@ -617,9 +557,32 @@ async function ensureContentScript(tabId) {
 }
 
 async function ensureInjectableTab(tabId) {
+  // Browser-restricted pages (chrome://, the Web Store, view-source:, devtools:,
+  // etc.) cannot have content scripts injected — it's a hard Chrome rule. Rather
+  // than hijacking the user's restricted tab, open a NEW tab to work in and tell
+  // them why, in chat.
+  let currentUrl = "";
+  try { currentUrl = (await chrome.tabs.get(tabId)).url || ""; } catch {}
+  if (isBlockedUrl(currentUrl)) {
+    let scheme = "this page";
+    try { scheme = new URL(currentUrl).protocol.replace(/:$/, "") + "://"; } catch {}
+    broadcastLog({
+      kind: "system", label: "Notice",
+      data: { text: "This is a browser page (" + scheme + ") that Chrome won't let me automate. I've opened a new tab to run your task there instead." }
+    });
+    const newTab = await chrome.tabs.create({ url: "https://www.google.com", active: true });
+    await waitForTabLoad(newTab.id, 15000);
+    await sleep(1000);
+    const okNew = await ensureContentScript(newTab.id);
+    if (okNew) return newTab.id;
+    throw new Error("Couldn't open a usable tab to work in. Open a normal web page and run the task again.");
+  }
+
   const ok = await ensureContentScript(tabId);
   if (ok) return tabId;
 
+  // Non-restricted page but injection failed (e.g. still loading) — redirect this
+  // tab to google.com as a transient-failure fallback.
   broadcastLog({
     kind: "system",
     label: "Redirecting to Google",
@@ -1113,30 +1076,7 @@ function rankElements(elements, goal, viewportHeight) {
   }).sort((a, b) => b._rs - a._rs);
 }
 
-async function getPersonalInfoBlock(goal) {
-  const lower = (goal || "").toLowerCase();
-  const kw = ["fill", "form", "complete", "enter", "personal", "info", "details", "sign up", "signup",
-    "register", "registration", "application", "apply", "profile", "checkout", "booking",
-    "reservation", "my name", "my address", "my info", "my detail"];
-  if (!kw.some(k => lower.includes(k))) return "";
-  try {
-    const r = await chrome.storage.local.get(PERSONAL_INFO_KEY);
-    const info = r[PERSONAL_INFO_KEY];
-    if (!info) return "";
-    let parts = [];
-    if (info.name) parts.push("Name: " + info.name);
-    if (info.age) parts.push("Age: " + info.age);
-    if (info.sex) parts.push("Sex: " + info.sex);
-    if (info.fatherName) parts.push("Father's Name: " + info.fatherName);
-    if (info.motherName) parts.push("Mother's Name: " + info.motherName);
-    if (info.address) parts.push("Address: " + info.address);
-    if (info.customFields) info.customFields.forEach(cf => { if (cf.label && cf.value) parts.push(cf.label + ": " + cf.value); });
-    if (!parts.length) return "";
-    return "\n\nUSER'S PERSONAL INFO (use this data to fill form fields — match field labels to the info below):\n" + parts.join("\n");
-  } catch { return ""; }
-}
-
-function buildDOMPrompt(goal, pageState, history, chatContext, lastThinking, personalInfoBlock) {
+function buildDOMPrompt(goal, pageState, history, chatContext, lastThinking) {
   const sys = `You are a browser automation agent. You receive interactive elements from the current page and a goal. Decide the single next action.
 
 RULES:
@@ -1266,14 +1206,12 @@ ${(() => {
     user += `\n\nIMPORTANT: You are on a starting page. Use the "navigate" action to go DIRECTLY to the most relevant website URL for the goal. Do NOT type into Google search — navigate to the actual site (e.g. weather.com, gmail.com, amazon.com, etc.).`;
   }
 
-  if (personalInfoBlock) user += personalInfoBlock;
-
   user += `\n\nWhat is the single next action? Respond with JSON only.`;
 
   return [{ role: "system", content: sys }, { role: "user", content: user }];
 }
 
-function buildVisionPrompt(goal, pageInfo, history, escalationReason, somElements, personalInfoBlock) {
+function buildVisionPrompt(goal, pageInfo, history, escalationReason, somElements) {
   // Screenshot is downscaled to CSS viewport dimensions, so coordinates = CSS pixels.
   const screenshotW = pageInfo.viewportWidth;
   const screenshotH = pageInfo.viewportHeight;
@@ -1362,8 +1300,6 @@ Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
   if (hintMatch && history.length > 0) {
     user += `\n\n⚠️ The current URL or page title suggests the goal may already be achieved. If so, respond with {"action":"done","summary":"<what was accomplished>"}. Do NOT continue acting if the goal is complete.`;
   }
-
-  if (personalInfoBlock) user += personalInfoBlock;
 
   user += hasSoM
     ? `\n\nLook at the numbered boxes on the screenshot. Use "element": <number> to target elements. Return JSON only.`
@@ -1742,6 +1678,10 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
   const apiKey = agentState.apiKey;
   const timeout = options.timeout || agentState.llmTimeout;
 
+  if (!endpoint || !model) {
+    throw new Error("No AI model is set up yet. Open the WebAgent Labs side panel → Settings, choose a provider, and add your API key / model.");
+  }
+
   broadcastLog({
     kind: "ollama_request",
     label: `LLM Request [${label}]`,
@@ -2071,6 +2011,426 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
   broadcastLog({ kind: "parsed_action", label: "Parsed Action [" + label + "]", data: action });
   return action;
 }
+
+/**
+ * Streaming sibling of callLLM, used by the in-page assistant ("Summarize this page").
+ * Streams plain-text deltas via onDelta(textChunk) and returns the full text.
+ * Reuses the exact same provider resolution + image-attachment formatting as callLLM,
+ * but sets stream:true, never forces JSON, and reads the response as a token stream.
+ * Does NOT touch callLLM — the agent / vision / chat loops keep buffering as before.
+ * Honors options.signal for cooperative abort (e.g. when the page navigates away).
+ */
+async function streamLLMText(messages, model, screenshotBase64, onDelta, options) {
+  options = options || {};
+  const provider = agentState.provider;
+  const endpoint = agentState.endpoint.replace(/\/$/, "");
+  const apiKey = agentState.apiKey;
+  const fmt = getApiFormat(provider);
+
+  if (!endpoint || !model) {
+    throw new Error("No AI model is configured. Open the WebAgent Labs side panel → Settings and set up a provider first.");
+  }
+
+  let url, headers, body;
+
+  if (fmt === "ollama") {
+    url = endpoint + "/api/chat";
+    headers = { "Content-Type": "application/json" };
+    if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
+    const ollamaMsgs = messages.map((m, i) => {
+      const msg = { role: m.role, content: m.content };
+      if (i === messages.length - 1 && screenshotBase64) msg.images = [screenshotBase64];
+      return msg;
+    });
+    body = JSON.stringify({
+      model: model, messages: ollamaMsgs, stream: true,
+      options: { temperature: 0.2, num_predict: 1024 }
+    });
+
+  } else if (fmt === "openai") {
+    url = endpoint + "/v1/chat/completions";
+    headers = { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey };
+    const gptMsgs = messages.map((m, i) => {
+      if (i === messages.length - 1 && screenshotBase64) {
+        return {
+          role: m.role,
+          content: [
+            { type: "text", text: m.content },
+            { type: "image_url", image_url: { url: "data:image/png;base64," + screenshotBase64, detail: "auto" } }
+          ]
+        };
+      }
+      return { role: m.role, content: m.content };
+    });
+    body = JSON.stringify({ model: model, messages: gptMsgs, temperature: 0.2, max_tokens: 1024, stream: true });
+
+  } else if (fmt === "claude") {
+    url = endpoint + "/v1/messages";
+    headers = { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
+    const systemMsg = messages.find(m => m.role === "system");
+    const nonSystem = messages.filter(m => m.role !== "system");
+    const claudeMsgs = nonSystem.map((m, i) => {
+      if (i === nonSystem.length - 1 && screenshotBase64) {
+        return {
+          role: m.role,
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/png", data: screenshotBase64 } },
+            { type: "text", text: m.content }
+          ]
+        };
+      }
+      return { role: m.role, content: m.content };
+    });
+    body = JSON.stringify({
+      model: model, system: systemMsg ? systemMsg.content : "",
+      messages: claudeMsgs, max_tokens: 1024, temperature: 0.2, stream: true
+    });
+
+  } else if (fmt === "gemini") {
+    url = endpoint + "/v1beta/models/" + model + ":streamGenerateContent?alt=sse&key=" + apiKey;
+    headers = { "Content-Type": "application/json" };
+    const systemText = messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    const userText = messages.filter(m => m.role !== "system").map(m => m.content).join("\n");
+    const parts = [{ text: systemText + "\n\n" + userText }];
+    if (screenshotBase64) parts.push({ inline_data: { mime_type: "image/png", data: screenshotBase64 } });
+    body = JSON.stringify({ contents: [{ parts: parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 1024 } });
+
+  } else {
+    throw new Error("Unknown provider / API format: " + provider + " (" + fmt + ")");
+  }
+
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+  let externalAbortHandler = null;
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else { externalAbortHandler = () => controller.abort(); externalSignal.addEventListener("abort", externalAbortHandler, { once: true }); }
+  }
+  const timerId = setTimeout(() => controller.abort(), options.timeout || 120000);
+
+  let resp;
+  try {
+    resp = await fetch(url, { method: "POST", headers: headers, body: body, signal: controller.signal });
+  } catch (err) {
+    clearTimeout(timerId);
+    if (externalAbortHandler) externalSignal.removeEventListener("abort", externalAbortHandler);
+    if (err.name === "AbortError") { const e = new Error("aborted"); e.aborted = true; throw e; }
+    throw new Error("Network error calling " + provider + "/" + model + ": " + err.message);
+  }
+
+  if (!resp.ok) {
+    clearTimeout(timerId);
+    if (externalAbortHandler) externalSignal.removeEventListener("abort", externalAbortHandler);
+    const errText = await resp.text().catch(() => "");
+    const e = new Error(provider + " " + resp.status + ": " + errText.slice(0, 300));
+    e.httpStatus = resp.status;
+    throw e;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let total = "";
+
+  // Parse a single SSE "data:" payload for the OpenAI/Claude/Gemini formats.
+  // Returns false to signal the stream is finished.
+  function handleSSEData(dataStr) {
+    if (dataStr === "[DONE]") return false;
+    let obj;
+    try { obj = JSON.parse(dataStr); } catch { return true; }
+    let piece = "";
+    if (fmt === "openai") {
+      piece = (obj.choices && obj.choices[0] && obj.choices[0].delta && obj.choices[0].delta.content) || "";
+    } else if (fmt === "claude") {
+      if (obj.type === "message_stop") return false;
+      if (obj.type === "content_block_delta" && obj.delta && obj.delta.type === "text_delta") piece = obj.delta.text || "";
+    } else if (fmt === "gemini") {
+      if (obj.candidates && obj.candidates[0] && obj.candidates[0].content && obj.candidates[0].content.parts) {
+        piece = obj.candidates[0].content.parts.map(p => p.text || "").join("");
+      }
+    }
+    if (piece) { total += piece; onDelta(piece); }
+    return true;
+  }
+
+  try {
+    let streaming = true;
+    while (streaming) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).replace(/\r$/, "");
+        buffer = buffer.slice(nl + 1);
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (fmt === "ollama") {
+          let obj; try { obj = JSON.parse(trimmed); } catch { continue; }
+          const piece = (obj.message && obj.message.content) || "";
+          if (piece) { total += piece; onDelta(piece); }
+          if (obj.done) { streaming = false; break; }
+        } else {
+          if (!trimmed.startsWith("data:")) continue;
+          const dataStr = trimmed.slice(5).trim();
+          if (!handleSSEData(dataStr)) { streaming = false; break; }
+        }
+      }
+    }
+    // Flush a trailing line that arrived without a final newline.
+    const tail = buffer.trim();
+    if (tail) {
+      if (fmt === "ollama") {
+        try { const obj = JSON.parse(tail); const piece = (obj.message && obj.message.content) || ""; if (piece) { total += piece; onDelta(piece); } } catch {}
+      } else if (tail.startsWith("data:")) {
+        handleSSEData(tail.slice(5).trim());
+      }
+    }
+  } finally {
+    clearTimeout(timerId);
+    if (externalAbortHandler) externalSignal.removeEventListener("abort", externalAbortHandler);
+    try { reader.releaseLock(); } catch {}
+  }
+
+  return total;
+}
+
+/* ═══════════════════════════════════════════
+ * IN-PAGE ASSISTANT — streaming actions over a long-lived Port
+ * The floating ball in content.js opens a port named "wa-assistant" and posts
+ * { type:"TASK_START", mode, ... }. Supported modes: summarize | ask | translate
+ * | ocr. We stream back TASK_DELTA / TASK_DONE / TASK_ERROR.
+ * ═══════════════════════════════════════════ */
+
+const SUMMARIZE_SYSTEM_PROMPT =
+  "You are a concise reading assistant embedded in the user's browser. " +
+  "Summarize the web page the user is currently viewing. Start with a single short " +
+  "overview sentence, then give 3–6 tight bullet points covering the key information. " +
+  "Be faithful to the page — never invent facts. Ignore navigation, ads, cookie banners " +
+  "and boilerplate. Use plain markdown only (- bullets, **bold** for key terms). " +
+  "Keep the whole answer under 180 words.";
+
+function buildAssistantTask(mode, ctx) {
+  // Returns { messages, model, needShot, requireShot } for the given mode.
+  const pageCtx =
+    "Page title: " + ctx.title + "\nURL: " + ctx.url +
+    "\n\n--- PAGE TEXT (extracted) ---\n" + (ctx.pageText || "(no readable text found)");
+
+  if (mode === "translate") {
+    const lang = (ctx.lang || "English").slice(0, 40);
+    return {
+      messages: [
+        { role: "system", content: "You are a translation engine. Translate the user's web page content into " + lang + ". Preserve meaning, tone, headings and list structure. Output ONLY the translated text — no notes, no transliteration, no original text." },
+        { role: "user", content: pageCtx }
+      ],
+      model: agentState.model, needShot: false, requireShot: false
+    };
+  }
+  if (mode === "ask") {
+    const history = Array.isArray(ctx.history)
+      ? ctx.history.filter(h => h && (h.role === "user" || h.role === "assistant") && typeof h.content === "string").slice(-12)
+      : [];
+    const sys =
+      "You are a helpful assistant answering the user's questions about the web page they are viewing. " +
+      "Use the page content below as your primary source. If the answer is not on the page, say so briefly, " +
+      "then answer from general knowledge if you can. Be concise and use markdown.\n\n" + pageCtx;
+    const convo = history.length ? history : [{ role: "user", content: "What is this page about?" }];
+    return {
+      messages: [{ role: "system", content: sys }].concat(convo),
+      model: agentState.model,
+      needShot: history.length <= 1, // attach a screenshot on the first question only
+      requireShot: false
+    };
+  }
+  if (mode === "ocr") {
+    return {
+      messages: [
+        { role: "system", content: "You are an OCR engine. Transcribe ALL text visible in the screenshot exactly as it appears, preserving reading order and line breaks. Do not describe the image or add commentary — output only the transcribed text. If there is no readable text, output exactly: (no text found)." },
+        { role: "user", content: "Transcribe all text visible in this screenshot of the page \"" + ctx.title + "\"." }
+      ],
+      model: agentState.visionModel || agentState.model,
+      needShot: true, requireShot: true
+    };
+  }
+  // default: summarize
+  return {
+    messages: [
+      { role: "system", content: SUMMARIZE_SYSTEM_PROMPT },
+      { role: "user", content: pageCtx }
+    ],
+    model: agentState.model, needShot: true, requireShot: false
+  };
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "wa-assistant") return;
+
+  const ac = new AbortController();
+  let finished = false;
+  let handled = false;
+
+  port.onDisconnect.addListener(() => { if (!finished) ac.abort(); });
+
+  port.onMessage.addListener(async (msg) => {
+    if (!msg || msg.type !== "TASK_START" || handled) return;
+    handled = true; // one task per port
+
+    const post = (m) => { try { port.postMessage(m); } catch { /* port closed */ } };
+
+    // The MV3 service worker may have cold-started since the last call, leaving
+    // agentState at empty defaults (no endpoint/model). Load config first so the
+    // request targets the user's configured provider — otherwise fetch() hits a
+    // relative URL and dies with "Failed to fetch".
+    try { await loadConfig(); } catch {}
+    if (!agentState.endpoint || !agentState.model) {
+      post({ type: "TASK_ERROR", error: "No AI provider is configured yet. Open the WebAgent Labs side panel → Settings and set up a model first." });
+      finished = true;
+      return;
+    }
+
+    const tabId = (port.sender && port.sender.tab) ? port.sender.tab.id : null;
+    const mode = msg.mode || "summarize";
+    const ctx = {
+      pageText: (msg.text || "").slice(0, 8000),
+      title: msg.title || "",
+      url: msg.url || "",
+      lang: msg.lang,
+      history: msg.history
+    };
+
+    const task = buildAssistantTask(mode, ctx);
+    if (!task.model) {
+      post({ type: "TASK_ERROR", error: "No model is configured for this action." });
+      finished = true;
+      return;
+    }
+
+    let shot = null;
+    if (task.needShot && tabId != null) { try { shot = await captureScreenshot(tabId); } catch { shot = null; } }
+    if (task.requireShot && !shot) {
+      post({ type: "TASK_ERROR", error: "Couldn't capture the screen for OCR. Make sure the tab is visible and try again." });
+      finished = true;
+      return;
+    }
+
+    let streamedAny = false;
+    const onDelta = (d) => { streamedAny = true; post({ type: "TASK_DELTA", delta: d }); };
+
+    try {
+      await streamLLMText(task.messages, task.model, shot, onDelta, { signal: ac.signal });
+      finished = true;
+      post({ type: "TASK_DONE" });
+    } catch (err) {
+      if (ac.signal.aborted || err.aborted) { finished = true; return; }
+      // If a text-only model rejected the (optional) image before any tokens streamed,
+      // retry once without it. Never do this for OCR, where the image is essential.
+      const imageMaybeRejected = shot && !task.requireShot && !streamedAny &&
+        (err.httpStatus === 400 || /image|vision|multimodal|unsupported|not\s*support/i.test(err.message || ""));
+      if (imageMaybeRejected) {
+        try {
+          await streamLLMText(task.messages, task.model, null, onDelta, { signal: ac.signal });
+          finished = true;
+          post({ type: "TASK_DONE" });
+          return;
+        } catch (err2) {
+          if (ac.signal.aborted || err2.aborted) { finished = true; return; }
+          finished = true;
+          post({ type: "TASK_ERROR", error: String((err2 && err2.message) || err2) });
+          return;
+        }
+      }
+      finished = true;
+      post({ type: "TASK_ERROR", error: String((err && err.message) || err) });
+    }
+  });
+});
+
+/* ═══════════════════════════════════════════
+ * SIDE PANEL CHAT — streaming over a long-lived Port
+ * Mirrors CHAT_SEND (init/refresh page context, optional pro screenshot, chatState
+ * memory) but streams the reply token-by-token via streamLLMText instead of
+ * buffering it. The panel opens a "wa-chat" port and posts { type:"CHAT_STREAM" }.
+ * ═══════════════════════════════════════════ */
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "wa-chat") return;
+
+  const ac = new AbortController();
+  let finished = false;
+  let handled = false;
+
+  port.onDisconnect.addListener(() => { if (!finished) ac.abort(); });
+
+  port.onMessage.addListener(async (msg) => {
+    if (!msg || msg.type !== "CHAT_STREAM" || handled) return;
+    handled = true; // one turn per port
+
+    const post = (m) => { try { port.postMessage(m); } catch { /* port closed */ } };
+    const text = msg.text;
+    const tabId = (msg.tabId != null) ? msg.tabId : null;
+    const mode = msg.mode === "pro" ? "pro" : "quick";
+
+    if (!text) { post({ type: "CHAT_ERROR", error: "Empty message." }); finished = true; return; }
+
+    try {
+      await loadConfig();
+      if (!agentState.endpoint || !agentState.model) {
+        post({ type: "CHAT_ERROR", error: "No AI provider is configured yet. Open Settings and set up a model first." });
+        finished = true; return;
+      }
+
+      // Same context handling as CHAT_SEND: init on first turn, else refresh if the
+      // user navigated or switched tabs (keeps the conversation intact).
+      if (!chatState.active) {
+        const initResult = await initChat(tabId);
+        if (!initResult.success) { post({ type: "CHAT_ERROR", error: initResult.error || "Couldn't read this page." }); finished = true; return; }
+      } else {
+        await refreshChatContextIfChanged(tabId);
+      }
+
+      let screenshot = null;
+      if (mode === "pro" && tabId != null) {
+        try { screenshot = await captureScreenshot(tabId); } catch { screenshot = null; }
+      }
+
+      chatState.messages.push({ role: "user", content: text });
+
+      let streamedAny = false;
+      const onDelta = (d) => { streamedAny = true; post({ type: "CHAT_DELTA", delta: d }); };
+
+      let full = "";
+      try {
+        full = await streamLLMText(chatState.messages, agentState.model, screenshot, onDelta, { signal: ac.signal });
+      } catch (err) {
+        if (ac.signal.aborted || err.aborted) { finished = true; return; }
+        // Text-only model rejected the pro screenshot before any tokens → retry text-only.
+        const imageMaybeRejected = screenshot && !streamedAny &&
+          (err.httpStatus === 400 || /image|vision|multimodal|unsupported|not\s*support/i.test(err.message || ""));
+        if (imageMaybeRejected) {
+          full = await streamLLMText(chatState.messages, agentState.model, null, onDelta, { signal: ac.signal });
+        } else {
+          finished = true;
+          post({ type: "CHAT_ERROR", error: String((err && err.message) || err) });
+          return;
+        }
+      }
+
+      chatState.messages.push({ role: "assistant", content: full });
+      if (chatState.messages.length > 21) {
+        const system = chatState.messages[0];
+        chatState.messages = [system, ...chatState.messages.slice(-20)];
+      }
+      pushHistoryQueue({ type: "chat", userInput: text, summary: full });
+
+      finished = true;
+      post({ type: "CHAT_DONE", content: full });
+    } catch (err) {
+      if (ac.signal.aborted) { finished = true; return; }
+      finished = true;
+      post({ type: "CHAT_ERROR", error: String((err && err.message) || err) });
+    }
+  });
+});
 
 // Reconstruct selector from id for LLM-produced actions
 function resolveActionSelector(action) {
@@ -2563,7 +2923,7 @@ async function dispatchDOMAction(tabId, action) {
     }
   }
 
-  return await sendToTabRobust(tabId, { type: "EXECUTE_ACTION", action: resolvedAction, replayMode: !!action._replayMode }, frameId);
+  return await sendToTabRobust(tabId, { type: "EXECUTE_ACTION", action: resolvedAction }, frameId);
 }
 
 async function dispatchVisionAction(tabId, action) {
@@ -2702,8 +3062,7 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
     broadcastLog({ kind: "system", label: "SoM Skipped", data: { error: err.message } });
   }
 
-  const visionPInfo = await getPersonalInfoBlock(goal);
-  const msgs = buildVisionPrompt(goal, pageInfo, agentState.history, reason, somElements.length > 0 ? somElements : null, visionPInfo);
+  const msgs = buildVisionPrompt(goal, pageInfo, agentState.history, reason, somElements.length > 0 ? somElements : null);
 
   broadcastStatus({ status: "thinking", message: "Step " + agentState.step + ": Vision model (" + vm + ") analyzing…" });
 
@@ -2905,7 +3264,7 @@ async function handleChatMessage(userMessage, screenshotBase64) {
   chatState.messages.push({ role: "user", content: userMessage });
 
   try {
-    const chatModel = agentState.chatModel || agentState.model;
+    const chatModel = agentState.model;
     const result = await callLLM(chatState.messages, chatModel, screenshotBase64 ? "Chat+Vision" : "Chat", screenshotBase64 || null, { forceJson: false });
     const assistantContent = result._rawContent || "";
 
@@ -3206,15 +3565,12 @@ async function runAgentLoop(goal, tabId) {
         });
       }
 
-      // Pre-fetch personal info once per step (only returns data for form-related goals)
-      const personalInfoBlock = await getPersonalInfoBlock(goal);
-
       if (pageState && pageState.elements.length > 0) {
         // DOM LLM call
         broadcastStatus({ status: "thinking", message: "Step " + agentState.step + ": LLM deciding…" });
         let action;
         try {
-          const msgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, personalInfoBlock);
+          const msgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
           action = await callLLM(msgs, agentState.model, "DOM", null);
           if (action && action._thinking) {
             agentState.lastThinking = action._thinking;
@@ -3227,7 +3583,7 @@ async function runAgentLoop(goal, tabId) {
         if (action && action._parseFailed && !failReason) {
           broadcastLog({ kind: "system", label: "DOM Retry (Parse Failure)", data: { raw: action._rawContent } });
           try {
-            const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, personalInfoBlock);
+            const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
             retryMsgs[retryMsgs.length - 1].content += "\n\n⚠️ YOUR LAST RESPONSE WAS NOT VALID JSON. You must respond with a strict JSON object only — no markdown, no prose, no code fences. Try again.";
             const retryAction = await callLLM(retryMsgs, agentState.model, "DOM-Retry", null);
             if (retryAction && !retryAction._parseFailed) {
@@ -3257,7 +3613,7 @@ async function runAgentLoop(goal, tabId) {
                 : "\n\n⚠️ YOUR LAST RESPONSE REPEATED AN ACTION ALREADY IN YOUR HISTORY: " + preCheck.reason.split(").")[0] + "). You MUST choose a DIFFERENT element or a DIFFERENT approach. Do NOT repeat the same action on the same target.";
               broadcastLog({ kind: "system", label: retryLabel, data: { id: action.id, reason: preCheck.reason } });
               try {
-                const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, personalInfoBlock);
+                const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
                 retryMsgs[retryMsgs.length - 1].content += retryFeedback;
                 const retryAction = await callLLM(retryMsgs, agentState.model, "DOM-Retry", null);
                 if (retryAction && !retryAction._parseFailed) {
@@ -3508,15 +3864,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       loadConfig().then(config => sendResponse({ success: true, config: config })); return true;
     }
 
-    // ── Personal Info ──
-    case "SAVE_PERSONAL_INFO": {
-      chrome.storage.local.set({ [PERSONAL_INFO_KEY]: msg.info }).then(() => sendResponse({ success: true }));
-      return true;
-    }
-    case "LOAD_PERSONAL_INFO": {
-      chrome.storage.local.get(PERSONAL_INFO_KEY).then(r => sendResponse({ info: r[PERSONAL_INFO_KEY] || {} }));
-      return true;
-    }
 
     // ── Chat Mode Messages ──
     case "CHAT_INIT": {
@@ -3534,6 +3881,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case "CHAT_END": {
       resetAllState();
       sendResponse({ success: true }); return true;
+    }
+
+    // ── Open the side panel from the in-page assistant card ("Ask in side panel") ──
+    case "OPEN_SIDEPANEL_CHAT": {
+      const tabId = (sender && sender.tab) ? sender.tab.id : null;
+      const windowId = (sender && sender.tab) ? sender.tab.windowId : null;
+      (async () => {
+        try {
+          if (chrome.sidePanel && chrome.sidePanel.open) {
+            if (tabId != null) await chrome.sidePanel.open({ tabId });
+            else if (windowId != null) await chrome.sidePanel.open({ windowId });
+            else throw new Error("no tab context");
+            sendResponse({ success: true });
+          } else {
+            sendResponse({ success: false, error: "sidePanel.open unavailable" });
+          }
+        } catch (e) {
+          // Likely a lost user-gesture — the content card shows a fallback toast.
+          sendResponse({ success: false, error: e.message });
+        }
+      })();
+      return true;
     }
 
     // ── Chat Send (explicit chat mode) ──
@@ -3602,7 +3971,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const sys = buildVoicePrompt(voiceChatState.pageSummaryText, voiceChatState.pageUrl);
           const msgs = [{ role: "system", content: sys }].concat(voiceChatState.messages, [{ role: "user", content: text }]);
 
-          const chatModel = agentState.chatModel || agentState.model;
+          const chatModel = agentState.model;
           const result = await callLLM(msgs, chatModel, "VoiceChat", null, { forceJson: false });
           const reply = (result && result._rawContent) || "";
 
@@ -3719,633 +4088,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true; // async sendResponse
     }
 
-    // ══════════════════════════════════════════
-    // Workflow Recording & Replay Messages
-    // ══════════════════════════════════════════
-
-    case "WF_START_RECORDING": {
-      const tabId = msg.tabId;
-      if (!tabId) { sendResponse({ success: false, error: "No tab ID." }); return true; }
-      if (agentState.running || workflowState.replaying) {
-        sendResponse({ success: false, error: "Agent or replay is running." }); return true;
-      }
-      wfStartRecording(tabId).then(() => sendResponse({ success: true })).catch(e => sendResponse({ success: false, error: e.message }));
-      return true;
-    }
-
-    case "WF_STOP_RECORDING": {
-      const name = msg.name || null;
-      const paramNames = msg.paramNames || {}; // { stepIndex: "friendly name" }
-      wfStopRecording(name, paramNames).then(wf => sendResponse({ success: true, workflow: wf })).catch(e => sendResponse({ success: false, error: e.message }));
-      return true;
-    }
-
-    case "RECORD_ACTION": {
-      if (!workflowState.recording) return;
-      const step = msg.step;
-      const recording = workflowState.currentRecording;
-
-      // Dedup: consecutive type on same element → replace last instead of appending
-      if (step.action === "type" && recording.length > 0) {
-        const last = recording[recording.length - 1];
-        if (last.action === "type" && isSameElement(last.fingerprint, step.fingerprint)) {
-          step.index = last.index;
-          recording[recording.length - 1] = step;
-          chrome.runtime.sendMessage({
-            type: "WORKFLOW_STATUS", recording: true,
-            stepCount: recording.length, latestStep: step.description || ""
-          }).catch(() => {});
-          return;
-        }
-      }
-
-      // Dedup: consecutive navigate to same URL → skip
-      if (step.action === "navigate" && recording.length > 0) {
-        const last = recording[recording.length - 1];
-        if (last.action === "navigate" && last.url === step.url) {
-          return;
-        }
-      }
-
-      step.index = recording.length;
-      recording.push(step);
-      chrome.runtime.sendMessage({
-        type: "WORKFLOW_STATUS", recording: true,
-        stepCount: recording.length, latestStep: step.description || ""
-      }).catch(() => {});
-      return;
-    }
-
-    case "WF_LIST": {
-      loadWorkflows().then(wfs => sendResponse({ success: true, workflows: wfs }));
-      return true;
-    }
-
-    case "WF_DELETE": {
-      deleteWorkflow(msg.workflowId).then(() => sendResponse({ success: true }));
-      return true;
-    }
-
-    case "WF_RENAME": {
-      (async () => {
-        const wfs = await loadWorkflows();
-        const wf = wfs.find(w => w.id === msg.workflowId);
-        if (wf) {
-          wf.name = msg.name;
-          wf.updatedAt = new Date().toISOString();
-          await chrome.storage.local.set({ [WORKFLOWS_KEY]: wfs });
-        }
-        sendResponse({ success: true });
-      })();
-      return true;
-    }
-
-    case "WF_REMOVE_STEP": {
-      (async () => {
-        const wfs = await loadWorkflows();
-        const wf = wfs.find(w => w.id === msg.workflowId);
-        if (!wf) { sendResponse({ success: false, error: "Not found" }); return; }
-        wf.steps.splice(msg.stepIndex, 1);
-        wf.steps.forEach((s, i) => s.index = i);
-        wf.params = (wf.params || [])
-          .filter(p => p.stepIndex !== msg.stepIndex)
-          .map(p => ({ ...p, stepIndex: p.stepIndex > msg.stepIndex ? p.stepIndex - 1 : p.stepIndex }));
-        wf.updatedAt = new Date().toISOString();
-        await chrome.storage.local.set({ [WORKFLOWS_KEY]: wfs });
-        sendResponse({ success: true });
-      })();
-      return true;
-    }
-
-    case "WF_EDIT_STEP": {
-      (async () => {
-        const wfs = await loadWorkflows();
-        const wf = wfs.find(w => w.id === msg.workflowId);
-        if (!wf || !wf.steps[msg.stepIndex]) { sendResponse({ success: false, error: "Not found" }); return; }
-        const step = wf.steps[msg.stepIndex];
-        step.value = msg.newValue;
-        if (step.action === "navigate") { step.url = msg.newValue; step.description = "Navigate to " + msg.newValue; }
-        else if (step.action === "type") { step.description = "Type '" + msg.newValue + "'" + (step.fingerprint && step.fingerprint.placeholder ? " in " + step.fingerprint.placeholder : ""); }
-        const param = (wf.params || []).find(p => p.stepIndex === msg.stepIndex);
-        if (param) param.defaultValue = msg.newValue;
-        wf.updatedAt = new Date().toISOString();
-        await chrome.storage.local.set({ [WORKFLOWS_KEY]: wfs });
-        sendResponse({ success: true });
-      })();
-      return true;
-    }
-
-    case "WF_REPLAY": {
-      if (agentState.running || workflowState.recording || workflowState.replaying) {
-        sendResponse({ success: false, error: "Agent, recording, or replay already running." }); return true;
-      }
-      wfReplayWorkflow(msg.workflowId, msg.tabId, msg.paramValues || {});
-      sendResponse({ success: true });
-      return true;
-    }
-
-    case "WF_STOP_REPLAY": {
-      workflowState.replayAborted = true;
-      sendResponse({ success: true });
-      return true;
-    }
-
-    case "WF_RESUME_REPLAY": {
-      workflowState.replayPaused = false;
-      sendResponse({ success: true });
-      return true;
-    }
-
-    case "WF_GET_PARAMS": {
-      // Return the parameterizable steps for a workflow (for param form)
-      (async () => {
-        const wfs = await loadWorkflows();
-        const wf = wfs.find(w => w.id === msg.workflowId);
-        if (!wf) { sendResponse({ success: false, error: "Not found" }); return; }
-        const params = (wf.params || []).map(p => ({
-          stepIndex: p.stepIndex,
-          paramName: p.paramName,
-          defaultValue: p.defaultValue,
-          description: p.description
-        }));
-        sendResponse({ success: true, params, workflowName: wf.name });
-      })();
-      return true;
-    }
-
   }
 });
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 
-/* ───────────────────────────────────────────
- * Workflow Recording Control
- * ─────────────────────────────────────────── */
-
-async function wfStartRecording(tabId) {
-  workflowState.recording = true;
-  workflowState.recordingTabId = tabId;
-  workflowState.currentRecording = [];
-
-  // Navigate to google.com first
-  await chrome.tabs.update(tabId, { url: "https://www.google.com" });
-  await waitForTabLoad(tabId, 15000);
-  await sleep(1000);
-
-  // Inject and start recording in content script
-  await ensureContentScript(tabId);
-  await sendToTabRobust(tabId, { type: "START_RECORDING" });
-
-  broadcastLog({ kind: "system", label: "Recording Started — interact with pages to capture actions" });
-  chrome.runtime.sendMessage({ type: "WORKFLOW_STATUS", recording: true, stepCount: 0 }).catch(() => {});
-}
-
-async function wfStopRecording(workflowName, paramNames) {
-  if (!workflowState.recording) return null;
-
-  try {
-    await sendToTabRobust(workflowState.recordingTabId, { type: "STOP_RECORDING" });
-  } catch {} // content script may have navigated away
-
-  // Build params array from type steps
-  const params = [];
-  workflowState.currentRecording.forEach((step, i) => {
-    if (step.isParam && step.value) {
-      const friendlyName = (paramNames && paramNames[i]) || ("param_" + (params.length + 1));
-      params.push({
-        stepIndex: i,
-        paramName: friendlyName,
-        defaultValue: step.value,
-        description: step.description || ""
-      });
-      step.paramName = friendlyName;
-    }
-  });
-
-  const workflow = {
-    id: "wf_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-    name: workflowName || "Workflow " + new Date().toLocaleString(),
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    startUrl: "https://www.google.com",
-    params,
-    steps: workflowState.currentRecording
-  };
-
-  await saveWorkflow(workflow);
-
-  workflowState.recording = false;
-  workflowState.recordingTabId = null;
-  workflowState.currentRecording = [];
-
-  broadcastLog({ kind: "system", label: "Workflow Saved: " + workflow.name + " (" + workflow.steps.length + " steps)" });
-  chrome.runtime.sendMessage({ type: "WORKFLOW_STATUS", recording: false }).catch(() => {});
-
-  return workflow;
-}
-
-// Re-inject recording listeners after page navigation
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (workflowState.recording && tabId === workflowState.recordingTabId && changeInfo.status === "complete") {
-    const recording = workflowState.currentRecording;
-
-    // Dedup: skip if last step is already a navigate to this URL
-    const last = recording.length > 0 ? recording[recording.length - 1] : null;
-    if (!last || last.action !== "navigate" || last.url !== tab.url) {
-      recording.push({
-        index: recording.length,
-        action: "navigate",
-        url: tab.url,
-        timestamp: Date.now(),
-        pageUrl: tab.url,
-        pageTitle: tab.title || "",
-        fingerprint: null,
-        value: null,
-        description: "Navigate to " + (tab.url || "")
-      });
-    }
-
-    // Re-enable recording on new page
-    sleep(500).then(() => {
-      ensureContentScript(tabId).then(() => {
-        sendToTabRobust(tabId, { type: "START_RECORDING" }).catch(() => {});
-      }).catch(() => {});
-    });
-
-    chrome.runtime.sendMessage({
-      type: "WORKFLOW_STATUS",
-      recording: true,
-      stepCount: workflowState.currentRecording.length,
-      latestStep: "Navigated to " + (tab.url || "")
-    }).catch(() => {});
-  }
-});
-
-/* ───────────────────────────────────────────
- * Workflow Replay Engine — 2-Step: Exact Replay → Agent Fallback
- * ─────────────────────────────────────────── */
-
-// Build action object, substituting param values if applicable
-function buildReplayAction(recordedStep, paramValues) {
-  const action = {
-    action: recordedStep.action,
-    selector: recordedStep.fingerprint?.selectors?.cssPath || null
-  };
-  // Try selectors in order: id > cssPath > first data-attribute
-  const fp = recordedStep.fingerprint;
-  if (fp && fp.selectors) {
-    if (fp.selectors.id) action.selector = "#" + fp.selectors.id;
-    else if (fp.selectors.cssPath) action.selector = fp.selectors.cssPath;
-    else {
-      const dataAttrs = fp.selectors.dataAttributes || {};
-      for (const [attr, val] of Object.entries(dataAttrs)) {
-        if (attr !== "data-agent-id") { action.selector = `[${attr}="${val}"]`; break; }
-      }
-    }
-  }
-  // Substitute parameterized value if provided
-  if (recordedStep.isParam && recordedStep.paramName && paramValues[recordedStep.paramName] !== undefined) {
-    action.value = paramValues[recordedStep.paramName];
-  } else if (recordedStep.value) {
-    action.value = recordedStep.value;
-  }
-  if (recordedStep.thenSubmit) action.then_submit = recordedStep.thenSubmit;
-  if (recordedStep.url) action.url = recordedStep.url;
-  return action;
-}
-
-// STEP 1: Try exact replay — execute the recorded action as-is
-async function exactReplayStep(tabId, recordedStep, paramValues) {
-  const action = buildReplayAction(recordedStep, paramValues);
-  if (!action.selector) return { success: false, error: "No selector recorded" };
-  action._replayMode = true;
-
-  try {
-    await ensureContentScript(tabId);
-    const result = await dispatchDOMAction(tabId, action);
-    if (result && result.success) {
-      broadcastLog({ kind: "system", label: "Exact Replay", data: { action: action.action } });
-      return { success: true };
-    }
-    return { success: false, error: result?.error || "Execution failed" };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-
-// STEP 1.5: Fuzzy match — score all page elements against recorded fingerprint (no LLM)
-async function fuzzyMatchStep(tabId, recordedStep, paramValues) {
-  const fp = recordedStep.fingerprint;
-  if (!fp) return { success: false, error: "No fingerprint recorded" };
-
-  try {
-    await ensureContentScript(tabId);
-    const result = await sendToTabRobust(tabId, { type: "FUZZY_FIND_ELEMENT", fingerprint: fp });
-
-    if (!result || !result.success || !result.match) {
-      return { success: false, error: result?.error || "No fuzzy match" };
-    }
-
-    broadcastLog({
-      kind: "system", label: "Fuzzy Match",
-      data: { score: result.match.score, selector: result.match.selector, text: result.match.text }
-    });
-
-    // Build action with the fuzzy-matched selector
-    const action = buildReplayAction(recordedStep, paramValues);
-    action.selector = result.match.selector;
-    action._replayMode = true;
-
-    const execResult = await dispatchDOMAction(tabId, action);
-    if (execResult && execResult.success) {
-      broadcastLog({ kind: "system", label: "Fuzzy Match Executed", data: { action: action.action } });
-      return { success: true };
-    }
-    return { success: false, error: execResult?.error || "Fuzzy match execution failed" };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-
-// STEP 2: Agent fallback — build goal from fingerprint + workflow context, use existing agent brain
-async function agentFallbackStep(tabId, recordedStep, paramValues, workflowContext) {
-  const fp = recordedStep.fingerprint;
-  let goal = "";
-
-  // Add workflow context header
-  if (workflowContext) {
-    goal += `You are replaying step ${workflowContext.stepIndex + 1} of ${workflowContext.totalSteps} in workflow "${workflowContext.name}".\n`;
-    if (workflowContext.completedSteps.length > 0) {
-      goal += "Completed: " + workflowContext.completedSteps.map((s, i) => `${i + 1}. ${s}`).join(", ") + ".\n";
-    }
-    goal += "Current step: ";
-  }
-
-  // Action-specific goal with rich fingerprint details
-  if (recordedStep.action === "click") {
-    goal += `Click the ${fp?.tag || "element"}`;
-    if (fp?.text) goal += ` with text "${fp.text}"`;
-    if (fp?.ariaLabel && fp.ariaLabel !== fp?.text) goal += ` (aria-label: "${fp.ariaLabel}")`;
-    if (fp?.role) goal += ` [role=${fp.role}]`;
-    if (fp?.href) { try { goal += ` [href="${new URL(fp.href).pathname}"]`; } catch {} }
-  } else if (recordedStep.action === "type") {
-    const value = (paramValues && recordedStep.paramName && paramValues[recordedStep.paramName]) || recordedStep.value || "";
-    goal += `Type "${value}" into the ${fp?.tag || "input"} field`;
-    if (fp?.placeholder) goal += ` with placeholder "${fp.placeholder}"`;
-    if (fp?.ariaLabel) goal += ` labeled "${fp.ariaLabel}"`;
-    if (fp?.type) goal += ` [type=${fp.type}]`;
-  } else if (recordedStep.action === "select") {
-    goal += `Select "${recordedStep.value || ""}" from the ${fp?.tag || "select"} dropdown`;
-    if (fp?.ariaLabel) goal += ` labeled "${fp.ariaLabel}"`;
-  } else {
-    const label = fp ? (fp.text || fp.ariaLabel || fp.placeholder || fp.tag) : "element";
-    goal += `${recordedStep.action} on the ${fp?.tag || "element"} labeled "${label}"`;
-  }
-
-  // Structural context from fingerprint
-  if (fp?.selectors?.cssPath) goal += `\nOriginal CSS path: ${fp.selectors.cssPath}`;
-  if (fp?.parentText) goal += `\nInside container with text: "${fp.parentText.slice(0, 80)}"`;
-  if (fp?.siblingTexts && fp.siblingTexts.length > 0) {
-    goal += `\nNearby elements: ${fp.siblingTexts.slice(0, 3).map(t => '"' + t + '"').join(", ")}`;
-  }
-
-  // Next step preview
-  if (workflowContext && workflowContext.stepIndex + 1 < workflowContext.totalSteps) {
-    const nextStep = workflowContext.steps[workflowContext.stepIndex + 1];
-    if (nextStep) goal += `\nNext step will be: ${nextStep.description || nextStep.action}`;
-  }
-
-  broadcastLog({ kind: "system", label: "Agent Fallback", data: { goal: goal.slice(0, 200) } });
-
-  // Use existing agent DOM prompt → LLM → execute
-  try {
-    const pageState = await capturePageState(tabId);
-    const prompt = buildDOMPrompt(goal, pageState, [], null, null, null);
-    const result = await callLLM(prompt, agentState.model, "ReplayFallback", null, { timeout: 15000 });
-
-    if (result && result.action && result.action !== "done" && result.action !== "error") {
-      const execResult = await dispatchDOMAction(tabId, result);
-      if (execResult && execResult.success) {
-        broadcastLog({ kind: "system", label: "Agent Resolved", data: { action: result.action } });
-        return { success: true };
-      }
-    }
-
-    // DOM failed → try vision escalation (80 → 160 → raw)
-    const vm = agentState.visionModel ? agentState.visionModel.trim() : "";
-    if (vm) {
-      for (const cap of [80, 160, 0]) {
-        const esc = await _attemptVisionOnce(tabId, goal, "Replay exact+DOM failed, using vision", vm, cap);
-        if (esc && esc.result && esc.result.success) {
-          broadcastLog({ kind: "system", label: "Vision Resolved", data: { somCap: cap } });
-          return { success: true };
-        }
-      }
-    }
-  } catch (err) {
-    broadcastLog({ kind: "error", label: "Agent Fallback Failed", data: { error: err.message } });
-  }
-
-  return { success: false, error: "Agent fallback could not resolve this step" };
-}
-
-/* ───────────────────────────────────────────
- * Page State Validation
- * ─────────────────────────────────────────── */
-
-async function validatePageState(tabId, step) {
-  let tab;
-  try { tab = await chrome.tabs.get(tabId); } catch {
-    return { valid: false, reason: "Tab not found", action: "pause" };
-  }
-
-  // Domain check
-  try {
-    const currentDomain = new URL(tab.url || "").hostname;
-    const expectedDomain = new URL(step.pageUrl || "").hostname;
-    if (currentDomain !== expectedDomain) {
-      broadcastLog({ kind: "system", label: "Page Mismatch", data: { expected: expectedDomain, current: currentDomain } });
-      await sleep(3000);
-      const tab2 = await chrome.tabs.get(tabId);
-      if (new URL(tab2.url || "").hostname !== expectedDomain) {
-        return { valid: false, reason: "Expected " + expectedDomain + " but on " + new URL(tab2.url || "").hostname, action: "warn" };
-      }
-    }
-  } catch {}
-
-  // Login wall detection
-  try {
-    const pageState = await capturePageState(tabId);
-    const loginSignals = (pageState.elements || []).filter(el => {
-      const text = ((el.text || "") + " " + (el.ariaLabel || "") + " " + (el.placeholder || "")).toLowerCase();
-      return /sign.?in|log.?in|password|authenticate|login/i.test(text);
-    });
-    const hasPasswordInput = (pageState.elements || []).some(el => el.tag === "input" && el.type === "password");
-    if (hasPasswordInput && loginSignals.length >= 2) {
-      chrome.runtime.sendMessage({ type: "REPLAY_PAUSED", reason: "Login wall detected. Please log in manually, then click Resume." }).catch(() => {});
-      workflowState.replayPaused = true;
-      while (workflowState.replayPaused && !workflowState.replayAborted) await sleep(1000);
-      if (workflowState.replayAborted) return { valid: false, reason: "Aborted", action: "abort" };
-      await sleep(2000);
-    }
-  } catch {}
-
-  return { valid: true };
-}
-
-/* ───────────────────────────────────────────
- * Workflow Replay Main Loop
- * ─────────────────────────────────────────── */
-
-async function wfReplayWorkflow(workflowId, tabId, paramValues) {
-  await loadConfig();
-  const workflows = await loadWorkflows();
-  const workflow = workflows.find(w => w.id === workflowId);
-  if (!workflow) {
-    broadcastLog({ kind: "error", label: "Workflow not found" });
-    chrome.runtime.sendMessage({ type: "REPLAY_STATUS", replaying: false, status: "error", message: "Workflow not found." }).catch(() => {});
-    return;
-  }
-  if (!workflow.steps || workflow.steps.length === 0) {
-    chrome.runtime.sendMessage({ type: "REPLAY_STATUS", replaying: false, status: "error", message: "This workflow has no steps to replay." }).catch(() => {});
-    return;
-  }
-
-  workflowState.replaying = true;
-  workflowState.replayWorkflowId = workflowId;
-  workflowState.replayStep = 0;
-  workflowState.replayTotal = workflow.steps.length;
-  workflowState.replayTabId = tabId;
-  workflowState.replayAborted = false;
-  workflowState.replayPaused = false;
-  workflowState.replayParamValues = paramValues || {};
-
-  let failedCount = 0;
-  let crashError = null;
-  async function tabAlive() { try { await chrome.tabs.get(tabId); return true; } catch { return false; } }
-
-  try {
-    // Attach debugger for trusted input events during replay (non-fatal if it fails)
-    try {
-      const replayDebugger = await attachDebugger(tabId);
-      if (replayDebugger) broadcastLog({ kind: "system", label: "Replay Debugger Attached", data: { tabId } });
-    } catch (e) { broadcastLog({ kind: "system", label: "Replay running without debugger", data: { error: e.message } }); }
-
-    // Navigate to start URL
-    await chrome.tabs.update(tabId, { url: workflow.startUrl });
-    await waitForTabLoad(tabId, 15000);
-    await ensureContentScript(tabId);
-
-    broadcastLog({ kind: "system", label: "Replay Started: " + workflow.name, data: { steps: workflow.steps.length } });
-    chrome.runtime.sendMessage({
-      type: "REPLAY_STATUS", replaying: true, step: 0, total: workflow.steps.length, workflowName: workflow.name
-    }).catch(() => {});
-
-    for (let i = 0; i < workflow.steps.length; i++) {
-      if (workflowState.replayAborted) break;
-
-      // Honour a pause requested elsewhere (e.g. login wall) — wait for Resume.
-      while (workflowState.replayPaused && !workflowState.replayAborted) await sleep(400);
-      if (workflowState.replayAborted) break;
-
-      // Bail cleanly if the user closed the working tab mid-replay.
-      if (!(await tabAlive())) { crashError = "the tab was closed during replay"; break; }
-
-      workflowState.replayStep = i + 1;
-      const step = workflow.steps[i];
-
-      chrome.runtime.sendMessage({
-        type: "REPLAY_STATUS", replaying: true, step: i + 1, total: workflow.steps.length,
-        description: step.description || (step.action + " step")
-      }).catch(() => {});
-
-      // A single bad step must never crash the whole replay.
-      try {
-        // Page state validation (skip for first navigate step)
-        if (i > 0 && step.pageUrl) {
-          const validation = await validatePageState(tabId, step);
-          if (workflowState.replayAborted) break;
-          if (!validation.valid && validation.action === "abort") { failedCount++; break; }
-        }
-
-        // Navigate steps — skip if already on the target URL
-        if (step.action === "navigate" && step.url) {
-          try { await waitForTabLoad(tabId, 5000); } catch {}
-          const currentTab = await chrome.tabs.get(tabId);
-          if (currentTab.url === step.url) {
-            broadcastLog({ kind: "system", label: "Step " + (i + 1) + ": Already on page, skipping navigate" });
-            continue;
-          }
-          broadcastLog({ kind: "system", label: "Step " + (i + 1) + ": Navigate", data: { url: step.url } });
-          await chrome.tabs.update(tabId, { url: step.url });
-          await waitForTabLoad(tabId, 15000);
-          await ensureContentScript(tabId);
-          continue;
-        }
-
-        // Scroll/wait (no element matching)
-        if (step.action === "scroll" || step.action === "wait") {
-          broadcastLog({ kind: "system", label: "Step " + (i + 1) + ": " + step.action });
-          await ensureContentScript(tabId);
-          await sendToTabRobust(tabId, { type: "EXECUTE_ACTION", action: step });
-          await sleep(500);
-          continue;
-        }
-
-        // Element-targeted actions: exact → fuzzy → agent fallback
-        broadcastLog({ kind: "system", label: "Step " + (i + 1) + ": " + (step.description || step.action) });
-        const workflowContext = {
-          name: workflow.name, stepIndex: i, totalSteps: workflow.steps.length,
-          steps: workflow.steps,
-          completedSteps: workflow.steps.slice(0, i).map(s => s.description || s.action)
-        };
-
-        let result = await exactReplayStep(tabId, step, workflowState.replayParamValues);
-        if (!result.success) {
-          broadcastLog({ kind: "system", label: "Exact replay failed, trying fuzzy match", data: { error: result.error } });
-          result = await fuzzyMatchStep(tabId, step, workflowState.replayParamValues);
-        }
-        if (!result.success) {
-          result = await agentFallbackStep(tabId, step, workflowState.replayParamValues, workflowContext);
-        }
-        if (!result.success) {
-          failedCount++;
-          broadcastLog({ kind: "error", label: "Step " + (i + 1) + " Failed", data: { error: result.error || "No match" } });
-        }
-
-        // Adaptive wait
-        try {
-          const settle = await sendToTabRobust(tabId, { type: "WAIT_FOR_SETTLE", quiet: 150, maxWait: 2000 });
-          const waited = (settle && settle.elapsed) || 0;
-          if (waited < 200) await sleep(200 - waited);
-        } catch { await sleep(800); }
-      } catch (stepErr) {
-        failedCount++;
-        broadcastLog({ kind: "error", label: "Step " + (i + 1) + " Errored", data: { error: stepErr.message } });
-        if (!(await tabAlive())) { crashError = "the tab was closed during replay"; break; }
-      }
-    }
-  } catch (err) {
-    crashError = (err && err.message) ? err.message : "unexpected error";
-    broadcastLog({ kind: "error", label: "Replay Error", data: { error: crashError } });
-  } finally {
-    // ALWAYS clean up — otherwise the replay hangs (debugger banner stuck, UI never finishes).
-    workflowState.replaying = false;
-    workflowState.replayPaused = false;
-    try { await detachDebugger(); } catch {}
-
-    let status, message;
-    if (crashError) { status = "error"; message = "Replay stopped — " + crashError + "."; }
-    else if (workflowState.replayAborted) { status = "stopped"; message = "Replay stopped."; }
-    else if (failedCount > 0) { status = "error"; message = "Finished with " + failedCount + " step" + (failedCount === 1 ? "" : "s") + " that couldn't be completed."; }
-    else { status = "done"; message = "Replay complete — all " + workflow.steps.length + " steps done."; }
-
-    broadcastLog({ kind: "system", label: (crashError || workflowState.replayAborted ? "Replay Stopped: " : "Replay Complete: ") + workflow.name });
-    chrome.runtime.sendMessage({
-      type: "REPLAY_STATUS", replaying: false, step: workflow.steps.length, total: workflow.steps.length, status, message
-    }).catch(() => {});
-  }
-}
 
 console.log("[WebWright] Background service worker v2 loaded (multi-provider + chat).");

@@ -28,35 +28,13 @@
   var cfgDelay       = document.getElementById("cfgDelay");
   var cfgTimeout     = document.getElementById("cfgTimeout");
   var cfgWallTimeout = document.getElementById("cfgWallTimeout");
-  var cfgSttEngine   = document.getElementById("cfgSttEngine");
-  var cfgGroqKey     = document.getElementById("cfgGroqKey");
+  var cfgFloatingAssistant = document.getElementById("cfgFloatingAssistant");
   var saveBtn        = document.getElementById("saveBtn");
 
-  // Speech-to-text settings, shared with VoiceController. Updated on load/save.
-  var sttConfig = { engine: "chrome", groqKey: "" };
   var closeCfgBtn    = document.getElementById("closeCfgBtn");
   var activityBar    = document.getElementById("activityBar");
   var chatTyping     = document.getElementById("chatTyping");
   var providerTabs   = document.getElementById("providerTabs");
-  var workflowBtn    = document.getElementById("workflowBtn");
-  var workflowDrawer = document.getElementById("workflowDrawer");
-  var closeWorkflowBtn = document.getElementById("closeWorkflowBtn");
-  var recordBtn      = document.getElementById("recordBtn");
-  var workflowList   = document.getElementById("workflowList");
-  var recordingBar   = document.getElementById("recordingBar");
-  var stopRecordBtn  = document.getElementById("stopRecordBtn");
-  var recStepCount   = document.getElementById("recStepCount");
-  var replayPausedBar = document.getElementById("replayPausedBar");
-  var pauseLabel     = document.getElementById("pauseLabel");
-  var resumeReplayBtn = document.getElementById("resumeReplayBtn");
-  var paramOverlay   = document.getElementById("paramOverlay");
-  var paramTitle     = document.getElementById("paramTitle");
-  var paramFields    = document.getElementById("paramFields");
-  var paramRunBtn    = document.getElementById("paramRunBtn");
-  var paramCancelBtn = document.getElementById("paramCancelBtn");
-
-  var personalInfoBtn = document.getElementById("personalInfoBtn");
-  var personalInfoDrawer = document.getElementById("personalInfoDrawer");
   var noApiBanner    = document.getElementById("noApiBanner");
   var noApiSettingsBtn = document.getElementById("noApiSettingsBtn");
 
@@ -79,7 +57,6 @@
   })();
 
   var isRunning = false;
-  var isRecording = false;
   var currentMode = null; // "chat" | "agent" | null
   var autoScroll = true;
   var seenLogIds = {};
@@ -327,6 +304,43 @@
     scrollToBottom();
   }
 
+  /* Streaming assistant bubble: plain text + blinking caret while tokens arrive,
+     then re-rendered as markdown on finish. Mirrors the in-page card's feel. */
+  function createStreamingAssistant() {
+    hideEmpty();
+    var msg = document.createElement("div");
+    msg.className = "chat-msg assistant";
+    var bubble = document.createElement("div");
+    bubble.className = "chat-bubble streaming";
+    msg.appendChild(bubble);
+    streamInner.insertBefore(msg, chatTyping);
+    scrollToBottom();
+    return {
+      append: function (full) {
+        bubble.textContent = full;
+        var c = document.createElement("span");
+        c.className = "stream-caret";
+        bubble.appendChild(c);
+        scrollToBottom();
+      },
+      finish: function (full) {
+        bubble.classList.remove("streaming");
+        if (full && full.trim()) {
+          bubble.innerHTML = renderMarkdown(full);
+          renderMathInBubble(bubble);
+        } else {
+          bubble.textContent = "(no response)";
+        }
+        scrollToBottom();
+      },
+      fail: function (errText) {
+        bubble.classList.remove("streaming");
+        bubble.textContent = "Error: " + errText;
+        scrollToBottom();
+      }
+    };
+  }
+
   function scrollToBottom() {
     if (autoScroll) {
       requestAnimationFrame(function() {
@@ -384,53 +398,6 @@
     pendingParsedAction = null;
     pendingOllamaResponse = null;
     scrollToBottom();
-  }
-
-  /* ── Workflow replay log (same chat-like bubble as the agent log) ── */
-  var replayLogBubble = null;
-  var replayLogSteps = null;
-
-  function createReplayLog(name) {
-    hideEmpty();
-    var msg = document.createElement("div");
-    msg.className = "chat-msg agent-log";
-    var bubble = document.createElement("div");
-    bubble.className = "chat-bubble";
-    bubble.innerHTML =
-      '<div class="agent-log-header">' +
-        '<svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>' +
-        'Replaying ' + esc(name || "workflow") +
-      '</div>' +
-      '<div class="agent-log-steps"></div>';
-    msg.appendChild(bubble);
-    streamInner.insertBefore(msg, chatTyping);
-    replayLogBubble = msg;
-    replayLogSteps = bubble.querySelector(".agent-log-steps");
-    scrollToBottom();
-  }
-
-  function addReplayStep(text, dotCls) {
-    if (!replayLogSteps) createReplayLog("");
-    var step = document.createElement("div");
-    step.className = "agent-step-item";
-    step.innerHTML =
-      '<div class="agent-step-dot ' + (dotCls || "done") + '"></div>' +
-      '<div class="agent-step-text">' + esc(text) + '</div>';
-    replayLogSteps.appendChild(step);
-    scrollToBottom();
-  }
-
-  function finishReplayLog(text, ok) {
-    if (replayLogBubble) {
-      var header = replayLogBubble.querySelector(".agent-log-header");
-      if (header) {
-        header.innerHTML =
-          '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>' + esc(text || "Replay complete");
-        header.style.color = ok === false ? "var(--text-muted)" : "var(--text-secondary)";
-      }
-    }
-    replayLogBubble = null;
-    replayLogSteps = null;
   }
 
   var lastShownLabel = "";
@@ -499,6 +466,7 @@
       if (label && (label.indexOf("Escalat") >= 0 || label.indexOf("Switching to Vision") >= 0)) return "Using vision 👁️";
       if (label && label.indexOf("Progress") >= 0) return null; // handled separately
       if (label && label.indexOf("Aborted") >= 0) return "Task stopped";
+      if (label && label.indexOf("Notice") >= 0) return data.text || label; // user-facing notice
       return null;
     }
     if (kind === "error" || kind === "ollama_error") {
@@ -523,6 +491,7 @@
       if (label.indexOf("Escalat") >= 0) return true;
       if (label.indexOf("Progress") >= 0) return true; // for progress summary
       if (label.indexOf("Aborted") >= 0) return true;
+      if (label.indexOf("Notice") >= 0) return true; // user-facing notice (e.g. opened a new tab)
       return false;
     }
     return false;
@@ -812,7 +781,7 @@
    * ═══════════════════════════════════════════ */
 
   async function chatSend(text, alreadyEchoed) {
-    if (!text) return;
+    if (!text) return null;
 
     var isPro = chatMode === "pro";
     if (!alreadyEchoed) {
@@ -829,35 +798,79 @@
     else       setStatus("thinking", "Thinking...");
     chatTyping.classList.add("visible");
 
-    var result = await sendMsg({ type: "CHAT_SEND", text: text, tabId: tabId, mode: chatMode });
+    // Stream the reply token-by-token over a Port (same engine as the in-page card).
+    return await new Promise(function (resolve) {
+      var port;
+      try {
+        port = chrome.runtime.connect({ name: "wa-chat" });
+      } catch (e) {
+        chatTyping.classList.remove("visible");
+        addChatMessage("system-info", "Error: Couldn't reach the extension.");
+        setStatus("error", "Chat error");
+        resolve(null);
+        return;
+      }
 
-    if (isPro) setStatus("thinking", "Thinking...");
+      var sa = null;        // streaming bubble, created on the first token
+      var acc = "";
+      var settled = false;
 
-    chatTyping.classList.remove("visible");
+      function settle(content) {
+        if (settled) return;
+        settled = true;
+        chatTyping.classList.remove("visible");
+        try { port.disconnect(); } catch (e) {}
+        resolve(content);
+      }
 
-    if (!result || !result.success) {
-      addChatMessage("system-info", "Error: " + ((result && result.error) || "Failed to process."));
-      setStatus("error", "Chat error");
-      return null;
-    }
+      port.onMessage.addListener(function (m) {
+        if (!m) return;
+        if (m.type === "CHAT_DELTA") {
+          if (isPro) setStatus("thinking", "Thinking...");
+          if (!sa) { chatTyping.classList.remove("visible"); sa = createStreamingAssistant(); }
+          acc += (m.delta || "");
+          sa.append(acc);
+        } else if (m.type === "CHAT_DONE") {
+          var content = (m.content != null) ? m.content : acc;
+          if (!sa) sa = createStreamingAssistant();
+          sa.finish(content);
 
-    currentMode = "chat";
-    modeChip.textContent = "CHAT";
-    modeChip.className = "mode-chip chat";
-    modeChip.classList.remove("hidden");
-    stepChip.classList.add("hidden");
+          currentMode = "chat";
+          modeChip.textContent = "CHAT";
+          modeChip.className = "mode-chip chat";
+          modeChip.classList.remove("hidden");
+          stepChip.classList.add("hidden");
+          setStatus("idle", "Chat ready");
 
-    addChatMessage("assistant", result.content);
-    setStatus("idle", "Chat ready");
+          // Auto-hand off to the agent when the chat model emits the signal phrase.
+          if (content && /switching to agent mode/i.test(content)) {
+            setTimeout(function () { agentSend(text, true); }, 400);
+          }
+          settle(content || null);   // return reply so Voice Mode can speak it
+        } else if (m.type === "CHAT_ERROR") {
+          if (sa) sa.fail(m.error || "Failed to process.");
+          else addChatMessage("system-info", "Error: " + (m.error || "Failed to process."));
+          setStatus("error", "Chat error");
+          settle(null);
+        }
+      });
 
-    // Auto-hand off to the agent (current tab) when the chat model signals it.
-    // Matches the exact phrase the chat system prompt is told to emit.
-    if (result.content && /switching to agent mode/i.test(result.content)) {
-      setTimeout(function() { agentSend(text, true); }, 400);
-    }
+      port.onDisconnect.addListener(function () {
+        if (settled) return;
+        settled = true;
+        if (sa) sa.fail("Connection lost.");
+        else addChatMessage("system-info", "Error: Connection lost.");
+        chatTyping.classList.remove("visible");
+        setStatus("error", "Chat error");
+        resolve(null);
+      });
 
-    // Return the assistant reply so Voice Mode can speak it (typed chats ignore this).
-    return result.content || null;
+      try {
+        port.postMessage({ type: "CHAT_STREAM", text: text, tabId: tabId, mode: chatMode });
+      } catch (e) {
+        settle(null);
+      }
+    });
   }
 
   /* ═══════════════════════════════════════════
@@ -957,7 +970,6 @@
     var SILENCE_MS = 1200;
 
     var enabled = false;
-    var usingGroq = false;        // true → Groq Whisper STT path (Brave / user choice)
     var recognition = null;
     var state = "idle";           // idle | listening | speaking  (2 visible states)
     var silenceTimer = null;
@@ -975,199 +987,6 @@
     var lastError = "";
 
     function supported() { return !!SpeechRec && !!window.speechSynthesis; }
-    // Groq path needs only mic recording + TTS for replies (no Web Speech STT).
-    function groqSupported() {
-      return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
-                window.MediaRecorder && window.speechSynthesis);
-    }
-
-    /* ── Groq Whisper STT (alternative to Chrome's Web Speech) ──
-     * Records the mic continuously and slices utterances with a small volume
-     * VAD: when speech is followed by ~SILENCE_MS of quiet, the clip is sent to
-     * Groq's transcription endpoint and the text is routed exactly like the
-     * Chrome path (dispatchTranscript → thinking → speak → listen). The mic is
-     * ignored while Thinking/Speaking — the VAD only acts in the listening state. */
-    var GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
-    var GROQ_STT_MODEL = "whisper-large-v3-turbo";
-    var VAD_THRESHOLD = 0.018;    // RMS of normalized PCM that counts as speech
-    var groq = {
-      stream: null, ctx: null, analyser: null, source: null, buf: null,
-      recorder: null, recMime: "audio/webm", chunks: [], recArmTime: 0,
-      tickTimer: null, hasSpeech: false, silenceStart: 0, pendingTranscribe: false
-    };
-
-    function pickRecMime() {
-      try {
-        if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) return "audio/webm;codecs=opus";
-        if (MediaRecorder.isTypeSupported("audio/webm")) return "audio/webm";
-        if (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")) return "audio/ogg;codecs=opus";
-      } catch (e) {}
-      return "";
-    }
-
-    function groqOnStop() {
-      var blob = new Blob(groq.chunks, { type: groq.recMime || "audio/webm" });
-      groq.chunks = [];
-      var wanted = groq.pendingTranscribe;
-      groq.pendingTranscribe = false;
-      if (wanted && blob.size > 1500) {
-        groqTranscribe(blob);   // → dispatchTranscript on success (thinking → speak → listen)
-      } else if (enabled && usingGroq && groq.stream && state === "listening") {
-        groqArm();              // idle re-arm: keep listening with a fresh recorder
-      }
-    }
-
-    function groqArm() {
-      if (!groq.stream) return;
-      groq.chunks = [];
-      try {
-        var mime = pickRecMime();
-        groq.recorder = mime ? new MediaRecorder(groq.stream, { mimeType: mime })
-                             : new MediaRecorder(groq.stream);
-      } catch (e) {
-        try { groq.recorder = new MediaRecorder(groq.stream); } catch (e2) { return; }
-      }
-      groq.recMime = (groq.recorder && groq.recorder.mimeType) || "audio/webm";
-      groq.recArmTime = Date.now();
-      groq.recorder.ondataavailable = function (e) { if (e.data && e.data.size) groq.chunks.push(e.data); };
-      groq.recorder.onstop = groqOnStop;
-      try { groq.recorder.start(); } catch (e) {}
-    }
-
-    function groqCut(doTranscribe) {
-      groq.pendingTranscribe = !!doTranscribe;
-      if (groq.recorder && groq.recorder.state === "recording") {
-        try { groq.recorder.stop(); } catch (e) { groq.pendingTranscribe = false; }
-      }
-    }
-
-    function groqVADTick() {
-      groq.tickTimer = null;
-      if (!enabled || !usingGroq || !groq.analyser) return;
-      try {
-        groq.analyser.getByteTimeDomainData(groq.buf);
-        var sum = 0;
-        for (var i = 0; i < groq.buf.length; i++) { var v = (groq.buf[i] - 128) / 128; sum += v * v; }
-        var rms = Math.sqrt(sum / groq.buf.length);
-        var now = Date.now();
-
-        // Only react while truly listening — mic is ignored during Thinking/Speaking.
-        if (state === "listening") {
-          if (rms > VAD_THRESHOLD) {
-            groq.hasSpeech = true;
-            groq.silenceStart = 0;
-          } else if (groq.hasSpeech) {
-            if (!groq.silenceStart) groq.silenceStart = now;
-            else if (now - groq.silenceStart >= SILENCE_MS) {
-              groq.hasSpeech = false; groq.silenceStart = 0;
-              groqCut(true);   // utterance complete → transcribe
-            }
-          } else if (groq.recorder && groq.recorder.state === "recording" && (now - groq.recArmTime) > 12000) {
-            groqCut(false);    // long idle silence → drop & re-arm to bound memory
-          }
-        }
-      } catch (e) {}
-      groq.tickTimer = setTimeout(groqVADTick, 100);
-    }
-
-    async function groqStart() {
-      try {
-        groq.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch (e) {
-        addChatMessage("system-info", "Voice mode couldn't access the microphone (\"" + (e && e.name || "error") + "\"). Grant mic permission for this extension, then turn voice mode on again.");
-        micPermissionHelp();
-        disable();
-        return;
-      }
-      try {
-        var AC = window.AudioContext || window.webkitAudioContext;
-        groq.ctx = new AC();
-        groq.source = groq.ctx.createMediaStreamSource(groq.stream);
-        groq.analyser = groq.ctx.createAnalyser();
-        groq.analyser.fftSize = 512;
-        groq.source.connect(groq.analyser);
-        groq.buf = new Uint8Array(groq.analyser.fftSize);
-      } catch (e) {
-        addChatMessage("system-info", "Voice mode couldn't start audio analysis. Try reloading the extension.");
-        disable();
-        return;
-      }
-      groq.hasSpeech = false; groq.silenceStart = 0;
-      groqArm();
-      groqVADTick();
-    }
-
-    function groqResume() {
-      if (!groq.stream) { groqStart(); return; }
-      groq.hasSpeech = false; groq.silenceStart = 0;
-      groqArm();
-      if (!groq.tickTimer) groqVADTick();
-    }
-
-    // Pause Groq listening without releasing the mic — used while the agent
-    // works. groqResume() re-arms quickly without re-prompting for permission.
-    function groqPause() {
-      if (groq.tickTimer) { clearTimeout(groq.tickTimer); groq.tickTimer = null; }
-      try {
-        if (groq.recorder && groq.recorder.state === "recording") {
-          groq.pendingTranscribe = false;
-          groq.recorder.stop();
-        }
-      } catch (e) {}
-      groq.hasSpeech = false; groq.silenceStart = 0;
-    }
-
-    function groqStop() {
-      if (groq.tickTimer) { clearTimeout(groq.tickTimer); groq.tickTimer = null; }
-      try { if (groq.recorder && groq.recorder.state !== "inactive") { groq.pendingTranscribe = false; groq.recorder.stop(); } } catch (e) {}
-      try { if (groq.stream) groq.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-      try { if (groq.ctx) groq.ctx.close(); } catch (e) {}
-      groq.stream = null; groq.ctx = null; groq.analyser = null; groq.source = null;
-      groq.buf = null; groq.recorder = null; groq.chunks = [];
-      groq.hasSpeech = false; groq.silenceStart = 0; groq.pendingTranscribe = false;
-    }
-
-    async function groqTranscribe(blob) {
-      setState("thinking");   // mic ignored from here until we finish speaking
-      setTranscript("");
-      var key = sttConfig.groqKey;
-      if (!key) {
-        addChatMessage("system-info", "Voice mode: add your Groq API key in Settings → Speech-to-Text to use Groq transcription.");
-        disable();
-        return;
-      }
-      try {
-        var fd = new FormData();
-        fd.append("file", blob, "audio.webm");
-        fd.append("model", GROQ_STT_MODEL);
-        fd.append("response_format", "text");
-        fd.append("temperature", "0");
-        var resp = await fetch(GROQ_STT_URL, {
-          method: "POST",
-          headers: { "Authorization": "Bearer " + key },
-          body: fd
-        });
-        if (!resp.ok) {
-          var errTxt = "";
-          try { errTxt = await resp.text(); } catch (e) {}
-          console.warn("[Voice] Groq STT error", resp.status, errTxt);
-          if (resp.status === 401 || resp.status === 403) {
-            addChatMessage("system-info", "Voice mode: the Groq API key was rejected (" + resp.status + "). Check it in Settings → Speech-to-Text.");
-            disable();
-            return;
-          }
-          speak("Sorry, I couldn't catch that, try again?");
-          return;
-        }
-        var text = ((await resp.text()) || "").trim();
-        if (!text) { resumeListening(); return; }   // no words → keep listening
-        dispatchTranscript(text);
-      } catch (e) {
-        console.warn("[Voice] Groq STT failed", e);
-        speak("I had trouble hearing you, mind repeating that?");
-      }
-    }
-
     // Three states: Listening (mic live) | Thinking (busy) | Speaking (TTS).
     // The mic is IGNORED while Thinking or Speaking; it only listens otherwise.
     function setState(s) {
@@ -1375,7 +1194,6 @@
 
     // Stop capturing audio without tearing voice mode down (mic OFF).
     function stopMic() {
-      if (usingGroq) { groqPause(); return; }
       restartGuard = true;                 // block onend auto-restart
       try { recognition && recognition.stop(); } catch (e) {}
     }
@@ -1390,7 +1208,6 @@
         if (!enabled || agentWorking) { if (agentWorking) { stopMic(); setState("working"); } return; }
         restartGuard = false;
         setState("listening");
-        if (usingGroq) { groqResume(); return; }
         try { recognition && recognition.start(); } catch (e) { /* already running */ }
       }, 250);
     }
@@ -1506,8 +1323,8 @@
 
     /* ── Lifecycle ── */
     async function enable() {
-      // Decide the STT engine. Brave disables Google's speech backend for
-      // privacy, so Chrome STT can't work there — auto-fall back to Groq.
+      // Brave disables Google's Web Speech backend for privacy, so voice
+      // transcription can't work there. Tell the user to use Chrome/Edge.
       var brave = false;
       try {
         if (navigator.brave && typeof navigator.brave.isBrave === "function") {
@@ -1515,28 +1332,14 @@
         }
       } catch (e) { /* not Brave or detection failed */ }
 
-      var engine = (sttConfig.engine === "groq") ? "groq" : "chrome";
-      if (brave && engine !== "groq") engine = "groq";
+      if (brave) {
+        addChatMessage("system-info", "Voice Mode isn't available in Brave — Brave disables the speech-recognition service that Voice Mode relies on. Please use Chrome or Edge for the microphone.");
+        return;
+      }
 
-      if (engine === "groq") {
-        if (!groqSupported()) {
-          addChatMessage("system-info", "Voice mode (Groq) needs microphone recording support, which isn't available in this browser.");
-          return;
-        }
-        if (!sttConfig.groqKey) {
-          addChatMessage("system-info", brave
-            ? "Voice mode in Brave needs a Groq API key — Brave blocks Chrome's speech service. Add your free key in Settings → Speech-to-Text, then turn voice mode on. (Get one at console.groq.com)"
-            : "Groq transcription is selected but no API key is set. Add your Groq key in Settings → Speech-to-Text, or switch the engine back to Browser (Chrome).");
-          openSettingsToStt();
-          return;
-        }
-        usingGroq = true;
-      } else {
-        if (!supported()) {
-          addChatMessage("system-info", "Voice mode isn't supported in this browser (needs Web Speech API). Use Chrome, Edge, Opera, or Vivaldi — or switch to Groq transcription in Settings → Speech-to-Text.");
-          return;
-        }
-        usingGroq = false;
+      if (!supported()) {
+        addChatMessage("system-info", "Voice Mode isn't supported in this browser (it needs the Web Speech API). Please use Chrome or Edge.");
+        return;
       }
 
       enabled = true;
@@ -1552,13 +1355,8 @@
       setState("listening");
       setTranscript("");
 
-      if (usingGroq) {
-        groqStart();
-        return;
-      }
-
-      // Chrome path: best-effort permission warm-up, then start recognition
-      // (which requests the mic itself and surfaces denials via onerror).
+      // Best-effort permission warm-up, then start recognition (which requests
+      // the mic itself and surfaces denials via onerror).
       try {
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
           var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1567,17 +1365,6 @@
       } catch (e) { /* don't abort — recognition.start() will prompt/error */ }
       recognition = buildRecognition();
       try { recognition.start(); } catch (e) {}
-    }
-
-    // Open the settings drawer focused on the Speech-to-Text section so the
-    // user can drop in their Groq key right away.
-    function openSettingsToStt() {
-      try {
-        if (settingsDrawer && !settingsDrawer.classList.contains("open") && settingsBtn) {
-          settingsBtn.click();
-        }
-        if (cfgGroqKey) setTimeout(function(){ try { cfgGroqKey.focus(); } catch (e) {} }, 150);
-      } catch (e) {}
     }
 
     function disable() {
@@ -1591,8 +1378,6 @@
       try { recognition && recognition.stop(); } catch (e) {}
       try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
       recognition = null;
-      if (usingGroq) groqStop();
-      usingGroq = false;
       // Clear the voice conversation memory (fresh session next time).
       try { sendMsg({ type: "VOICE_RESET" }); } catch (e) {}
       if (voiceBtn) { voiceBtn.classList.remove("active"); voiceBtn.setAttribute("aria-pressed", "false"); }
@@ -1680,282 +1465,6 @@
     updateEmptyState(loadedProviders);
   }
 
-  /* ═══════════════════════════════════════════
-   * Workflow UI
-   * ═══════════════════════════════════════════ */
-
-  var pendingReplayWorkflowId = null;
-  var pendingReplayTabId = null;
-  var pendingReplayName = "";
-
-  function toggleWorkflows() {
-    workflowDrawer.classList.toggle("open");
-    workflowBtn.classList.toggle("active");
-    if (workflowDrawer.classList.contains("open")) {
-      loadWorkflowList();
-      settingsDrawer.classList.remove("open");
-      settingsBtn.classList.remove("active");
-      personalInfoDrawer.classList.remove("open");
-      personalInfoBtn.classList.remove("active");
-    }
-  }
-
-  /* ═══════════════════════════════════════════
-   * Personal Info
-   * ═══════════════════════════════════════════ */
-
-  function togglePersonalInfo() {
-    personalInfoDrawer.classList.toggle("open");
-    personalInfoBtn.classList.toggle("active");
-    if (personalInfoDrawer.classList.contains("open")) {
-      loadPersonalInfo();
-      settingsDrawer.classList.remove("open");
-      settingsBtn.classList.remove("active");
-      workflowDrawer.classList.remove("open");
-      workflowBtn.classList.remove("active");
-    }
-  }
-
-  function readPersonalInfo() {
-    var info = {};
-    document.querySelectorAll("[data-pinfo]").forEach(function(inp) {
-      info[inp.getAttribute("data-pinfo")] = inp.value.trim();
-    });
-    info.customFields = [];
-    for (var i = 0; i < 5; i++) {
-      var l = document.querySelector('[data-pinfo-label="' + i + '"]');
-      var v = document.querySelector('[data-pinfo-value="' + i + '"]');
-      if (l && v && (l.value.trim() || v.value.trim())) {
-        info.customFields.push({ label: l.value.trim(), value: v.value.trim() });
-      }
-    }
-    return info;
-  }
-
-  function writePersonalInfo(info) {
-    if (!info) return;
-    document.querySelectorAll("[data-pinfo]").forEach(function(inp) {
-      var k = inp.getAttribute("data-pinfo");
-      if (info[k] != null) inp.value = info[k];
-    });
-    var c = info.customFields || [];
-    for (var i = 0; i < 5; i++) {
-      var l = document.querySelector('[data-pinfo-label="' + i + '"]');
-      var v = document.querySelector('[data-pinfo-value="' + i + '"]');
-      if (l) l.value = c[i] ? c[i].label || "" : "";
-      if (v) v.value = c[i] ? c[i].value || "" : "";
-    }
-  }
-
-  async function loadPersonalInfo() {
-    var r = await sendMsg({ type: "LOAD_PERSONAL_INFO" });
-    if (r && r.info) writePersonalInfo(r.info);
-  }
-
-  async function savePersonalInfo() {
-    await sendMsg({ type: "SAVE_PERSONAL_INFO", info: readPersonalInfo() });
-    togglePersonalInfo();
-  }
-
-  async function loadWorkflowList() {
-    var result = await sendMsg({ type: "WF_LIST" });
-    if (!result || !result.success) return;
-    var workflows = result.workflows || [];
-    workflowList.innerHTML = "";
-
-    if (workflows.length === 0) {
-      workflowList.innerHTML = '<div class="workflow-empty">No saved workflows yet. Start recording to create one.</div>';
-      return;
-    }
-
-    workflows.forEach(function(wf) {
-      var item = document.createElement("div");
-      item.className = "workflow-item";
-
-      // Build step list HTML with edit/remove buttons
-      var stepsHtml = '';
-      if (wf.steps && wf.steps.length > 0) {
-        stepsHtml = '<div class="workflow-step-list"><ol>';
-        wf.steps.forEach(function(s, si) {
-          var editable = (s.action === "type" || s.action === "navigate");
-          var editVal = s.action === "navigate" ? (s.url || "") : (s.value || "");
-          stepsHtml += '<li>' +
-            '<span class="step-text">' + esc(s.description || s.action || 'Step') + '</span>' +
-            '<span class="step-actions">' +
-              (editable ? '<button class="step-action-btn edit" data-wfid="' + esc(wf.id) + '" data-si="' + si + '" data-val="' + esc(editVal) + '" title="Edit"><svg viewBox="0 0 24 24"><path d="M17 3l4 4L7 21H3v-4L17 3z"/></svg></button>' : '') +
-              '<button class="step-action-btn remove" data-wfid="' + esc(wf.id) + '" data-si="' + si + '" title="Remove"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
-            '</span>' +
-          '</li>';
-        });
-        stepsHtml += '</ol></div>';
-      }
-
-      item.innerHTML =
-        '<div class="workflow-item-info">' +
-          '<div class="workflow-item-name">' + esc(wf.name) + '</div>' +
-          '<div class="workflow-item-meta">' + wf.steps.length + ' steps <span class="expand-arrow">&#9654;</span></div>' +
-        '</div>' +
-        '<div class="workflow-item-btns">' +
-          '<button class="wf-item-btn play" title="Replay"><svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg></button>' +
-          '<button class="wf-item-btn delete" title="Delete"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>' +
-        '</div>' +
-        stepsHtml;
-
-      // Toggle expand on click (but not on button clicks)
-      item.addEventListener("click", function(e) {
-        if (e.target.closest(".wf-item-btn") || e.target.closest(".step-action-btn")) return;
-        item.classList.toggle("expanded");
-      });
-
-      item.querySelector(".play").addEventListener("click", function(e) {
-        e.stopPropagation();
-        startReplayFlow(wf.id);
-      });
-      item.querySelector(".delete").addEventListener("click", function(e) {
-        e.stopPropagation();
-        wfDeleteWorkflow(wf.id);
-      });
-
-      // Step-level edit/remove via event delegation
-      var stepList = item.querySelector(".workflow-step-list");
-      if (stepList) {
-        stepList.addEventListener("click", function(e) {
-          var btn = e.target.closest(".step-action-btn");
-          if (!btn) return;
-          e.stopPropagation();
-          var wfid = btn.getAttribute("data-wfid");
-          var si = parseInt(btn.getAttribute("data-si"), 10);
-
-          if (btn.classList.contains("remove")) {
-            sendMsg({ type: "WF_REMOVE_STEP", workflowId: wfid, stepIndex: si })
-              .then(function() { loadWorkflowList(); });
-          } else if (btn.classList.contains("edit")) {
-            var curVal = btn.getAttribute("data-val") || "";
-            var newVal = prompt("Edit value:", curVal);
-            if (newVal !== null && newVal !== "") {
-              sendMsg({ type: "WF_EDIT_STEP", workflowId: wfid, stepIndex: si, newValue: newVal })
-                .then(function() { loadWorkflowList(); });
-            }
-          }
-        });
-      }
-
-      workflowList.appendChild(item);
-    });
-  }
-
-  async function wfStartRecording() {
-    var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    var tab = tabs[0];
-    if (!tab) return;
-
-    var result = await sendMsg({ type: "WF_START_RECORDING", tabId: tab.id });
-    if (result && result.success) {
-      isRecording = true;
-      recordingBar.classList.remove("hidden");
-      recordBtn.disabled = true;
-      recordBtn.textContent = "Recording...";
-      recStepCount.textContent = "0";
-      addChatMessage("system-info", "Recording started. Navigate and interact with pages — I'll capture everything.");
-      workflowDrawer.classList.remove("open");
-      workflowBtn.classList.remove("active");
-    }
-  }
-
-  async function wfStopRecording() {
-    var name = prompt("Name this workflow:", "Workflow " + new Date().toLocaleString());
-    if (name === null) return; // cancelled
-
-    var result = await sendMsg({ type: "WF_STOP_RECORDING", name: name });
-    isRecording = false;
-    recordingBar.classList.add("hidden");
-    recordBtn.disabled = false;
-    recordBtn.textContent = "Start Recording";
-
-    if (result && result.success && result.workflow) {
-      addChatMessage("system-info", "Workflow saved: " + result.workflow.name + " (" + result.workflow.steps.length + " steps)");
-    }
-  }
-
-  async function startReplayFlow(workflowId) {
-    // Check if workflow has params — if so, show param form first
-    var result = await sendMsg({ type: "WF_GET_PARAMS", workflowId: workflowId });
-    if (!result || !result.success) return;
-
-    var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    var tab = tabs[0];
-    if (!tab) return;
-
-    pendingReplayWorkflowId = workflowId;
-    pendingReplayTabId = tab.id;
-    pendingReplayName = result.workflowName || "";
-
-    if (result.params && result.params.length > 0) {
-      // Show parameter form
-      paramTitle.textContent = (result.workflowName || "Workflow") + " — Parameters";
-      paramFields.innerHTML = "";
-      result.params.forEach(function(p) {
-        var div = document.createElement("div");
-        div.className = "param-field";
-        div.innerHTML = '<label>' + esc(p.paramName) + '</label>' +
-          '<input type="text" data-param="' + esc(p.paramName) + '" value="' + esc(p.defaultValue || "") + '" />';
-        paramFields.appendChild(div);
-      });
-      paramOverlay.classList.remove("hidden");
-    } else {
-      // No params — start replay directly
-      executeReplay(workflowId, tab.id, {}, result.workflowName);
-    }
-  }
-
-  function collectParamValues() {
-    var vals = {};
-    var inputs = paramFields.querySelectorAll("input[data-param]");
-    inputs.forEach(function(inp) {
-      vals[inp.getAttribute("data-param")] = inp.value;
-    });
-    return vals;
-  }
-
-  async function executeReplay(workflowId, tabId, paramValues, workflowName) {
-    createReplayLog(workflowName || "");
-    workflowDrawer.classList.remove("open");
-    workflowBtn.classList.remove("active");
-
-    var result = await sendMsg({ type: "WF_REPLAY", workflowId: workflowId, tabId: tabId, paramValues: paramValues });
-    if (!result || !result.success) {
-      addReplayStep((result && result.error) || "Couldn't start replay.", "error");
-      finishReplayLog("Replay failed", false);
-    }
-  }
-
-  async function wfDeleteWorkflow(workflowId) {
-    if (!confirm("Delete this workflow?")) return;
-    await sendMsg({ type: "WF_DELETE", workflowId: workflowId });
-    loadWorkflowList();
-  }
-
-  // Event bindings for workflow UI
-  workflowBtn.addEventListener("click", toggleWorkflows);
-  closeWorkflowBtn.addEventListener("click", toggleWorkflows);
-  recordBtn.addEventListener("click", wfStartRecording);
-  stopRecordBtn.addEventListener("click", wfStopRecording);
-  resumeReplayBtn.addEventListener("click", function() {
-    replayPausedBar.classList.add("hidden");
-    sendMsg({ type: "WF_RESUME_REPLAY" });
-  });
-  paramRunBtn.addEventListener("click", function() {
-    var vals = collectParamValues();
-    paramOverlay.classList.add("hidden");
-    if (pendingReplayWorkflowId) {
-      executeReplay(pendingReplayWorkflowId, pendingReplayTabId, vals, pendingReplayName);
-    }
-  });
-  paramCancelBtn.addEventListener("click", function() {
-    paramOverlay.classList.add("hidden");
-    pendingReplayWorkflowId = null;
-  });
-
   /* ── Provider Tab Switching ── */
   function initProviderTabs() {
     var tabs = providerTabs.querySelectorAll(".provider-tab");
@@ -2024,12 +1533,6 @@
   function toggleSettings() {
     settingsDrawer.classList.toggle("open");
     settingsBtn.classList.toggle("active");
-    if (settingsDrawer.classList.contains("open")) {
-      personalInfoDrawer.classList.remove("open");
-      personalInfoBtn.classList.remove("active");
-      workflowDrawer.classList.remove("open");
-      workflowBtn.classList.remove("active");
-    }
   }
 
   async function saveSettings() {
@@ -2041,11 +1544,8 @@
       interStepDelay: parseInt(cfgDelay.value, 10) || 2000,
       llmTimeout: parseInt(cfgTimeout.value, 10) || 100000,
       wallTimeout: (parseInt(cfgWallTimeout.value, 10) || 300) * 1000,
-      sttEngine: (cfgSttEngine && cfgSttEngine.value === "groq") ? "groq" : "chrome",
-      groqApiKey: cfgGroqKey ? cfgGroqKey.value.trim() : ""
+      floatingAssistant: cfgFloatingAssistant ? cfgFloatingAssistant.checked : true
     };
-    sttConfig.engine = config.sttEngine;
-    sttConfig.groqKey = config.groqApiKey;
     await sendMsg({ type: "SAVE_CONFIG", config: config });
     loadedProviders = providers;
     updateEmptyState(providers);
@@ -2097,10 +1597,7 @@
       cfgDelay.value    = cfg.interStepDelay || 2000;
       cfgTimeout.value  = cfg.llmTimeout || 100000;
       cfgWallTimeout.value = Math.round((cfg.wallTimeout || 300000) / 1000);
-      sttConfig.engine = (cfg.sttEngine === "groq") ? "groq" : "chrome";
-      sttConfig.groqKey = cfg.groqApiKey || "";
-      if (cfgSttEngine) cfgSttEngine.value = sttConfig.engine;
-      if (cfgGroqKey) cfgGroqKey.value = sttConfig.groqKey;
+      if (cfgFloatingAssistant) cfgFloatingAssistant.checked = (cfg.floatingAssistant !== false);
       loadedProviders = cfg.providers || {};
     }
 
@@ -2173,32 +1670,6 @@
       addAgentStep(log);
     }
 
-    // Workflow recording status
-    if (msg.type === "WORKFLOW_STATUS") {
-      if (msg.recording) {
-        recStepCount.textContent = msg.stepCount || 0;
-      }
-    }
-
-    // Workflow replay progress — streamed into the chat-like replay log bubble
-    if (msg.type === "REPLAY_STATUS") {
-      if (msg.replaying) {
-        if (msg.description) {
-          addReplayStep("Step " + msg.step + " of " + msg.total + " — " + msg.description, "done");
-        }
-      } else {
-        finishReplayLog(msg.message || "Replay complete", msg.status !== "error");
-        replayPausedBar.classList.add("hidden");
-      }
-    }
-
-    // Replay paused (login wall, etc.)
-    if (msg.type === "REPLAY_PAUSED") {
-      pauseLabel.textContent = msg.reason || "Paused";
-      addReplayStep("Paused — " + (msg.reason || "waiting for you"), "acting");
-      replayPausedBar.classList.remove("hidden");
-    }
-
 
   });
 
@@ -2239,13 +1710,6 @@
   }
   setupModelDropdown("ollamaCloudModel", "ollamaCloudModelCustom");
   setupModelDropdown("ollamaCloudVisionModel", "ollamaCloudVisionModelCustom");
-  setupModelDropdown("ollamaCloudChatModel", "ollamaCloudChatModelCustom");
-
-  // Personal Info
-  personalInfoBtn.addEventListener("click", togglePersonalInfo);
-  document.getElementById("closePersonalInfoBtn").addEventListener("click", togglePersonalInfo);
-  document.getElementById("cancelPersonalInfoBtn").addEventListener("click", togglePersonalInfo);
-  document.getElementById("savePersonalInfoBtn").addEventListener("click", savePersonalInfo);
 
 
   // Keyboard: Enter = smart auto-route (chat vs agent); Ctrl+Enter = force Agent

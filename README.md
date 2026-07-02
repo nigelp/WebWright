@@ -35,7 +35,7 @@
 | Any Chromium-based browser | ✅ Manifest V3 compatible |
 | Firefox | ❌ Different extension architecture |
 
-> **Voice Mode note:** voice transcription uses the browser's built-in speech recognition by default, which **Brave disables for privacy**. On Brave (or for higher accuracy anywhere), switch the transcription engine to **Groq Whisper** in Settings → Speech-to-Text. Everything else works identically on all Chromium browsers.
+> **Voice Mode note:** voice transcription uses the browser's built-in speech recognition, which works in **Chrome** and **Edge**. It is **not available in Brave**, which disables that service for privacy — clicking the mic there shows a message asking you to use Chrome or Edge. Everything else works identically on all Chromium browsers.
 
 ---
 
@@ -59,7 +59,7 @@ Agent loop: 1. Navigated to amazon.in
 WebAgent Labs runs a real **perceive → reason → act → re-perceive** loop, not a single prompt:
 
 - **Perception loop** — the content script enumerates every interactive element on the page (`<button>`, `<a>`, `<input>`, custom roles, shadow-DOM nodes, iframes), ranks them by goal-relevance, and caps at 300. Refreshed every step.
-- **Reasoning loop** — the background service worker builds a prompt out of `{ goal, page state, action history, last thinking, optional personal info }` and asks the model for **one** action as JSON.
+- **Reasoning loop** — the background service worker builds a prompt out of `{ goal, page state, action history, last thinking }` and asks the model for **one** action as JSON.
 - **Action loop** — the action is dispatched via the **Chrome DevTools Protocol** (CDP) so framework event handlers (React/Vue/Angular/Svelte) fire as if a human did it. Synthetic DOM events alone don't reliably trigger framework handlers — same reason Puppeteer and Playwright use CDP.
 - **Action batching** — when the next 2–3 steps are obvious and low-risk (e.g. navigate → type → submit), the model may return them as one `plan` action in a **single response**, executed in sequence. This *reduces* round-trips; it is not a separate planning call.
 - **Vision escalation** — when DOM-only fails (canvases, opaque custom elements, missing selectors), the agent autonomously climbs a 4-tier ladder: DOM → 80-mark vision → 160-mark vision → raw coordinate clicks.
@@ -81,7 +81,7 @@ Toggle the mic and **talk to your browser**. WebAgent Labs transcribes your spee
 | **Working…** | An agent task you asked for is running | ignored |
 | **Speaking…** | Reading the reply aloud | ignored |
 
-- **Speech-to-text engines:** **Browser (Chrome)** by default — free, on-device prompt, audio handled by the browser's speech service. Or **Groq Whisper** (`whisper-large-v3-turbo`) for higher accuracy and for browsers like **Brave** that disable the built-in engine. Pick the engine and paste a free Groq key in Settings → Speech-to-Text.
+- **Speech-to-text:** uses the browser's built-in speech recognition — audio is handled by the browser's speech service. Works in **Chrome** and **Edge**; **not available in Brave**, which disables the service for privacy.
 - **Text-to-speech:** fully **on-device** (`speechSynthesis`). Replies are cleaned for the ear — no URLs, markdown, or emojis read aloud.
 - **Personality:** a warm, upbeat, lightly-playful companion that keeps replies short (5–7 spoken sentences) and emotional, not robotic.
 - **Memory:** keeps the last ~20 voice turns in memory **including the agent actions it performed for you**, so you can ask *"what did you just do?"* and it remembers. Cleared when you turn voice off.
@@ -90,7 +90,6 @@ Toggle the mic and **talk to your browser**. WebAgent Labs transcribes your spee
 ### Agent Mode — Autonomous task execution
 Give a goal, the agent runs the loop until done. It will:
 - Navigate the current tab and interact with page elements
-- Fill out forms using your saved **Personal Info Vault** (keyword-gated)
 - Handle complex multi-step flows (login, search, checkout, booking)
 - Auto-escalate from DOM analysis to visual understanding when stuck
 - Batch low-risk sequential actions into a single response for faster execution
@@ -134,11 +133,8 @@ Mode choice persists across sessions.
 
 Screenshots are annotated with color-coded numbered boxes (Set-of-Marks): red = buttons, blue = links, green = inputs, amber = checkboxes/radios, purple = selects, cyan = custom components. The LLM picks an element by number; the agent maps it back to a real selector or coordinate.
 
-### Workflows — Record and replay
-Record an arbitrary browser action sequence across tabs, save with a name, replay with one click. Two-tier fallback during replay: **exact-selector match** first; if the element moved, **fuzzy fingerprint match** against ranked candidates. No LLM call needed for clean replays.
-
-### Personal Info Vault
-Locally-stored personal details for form-filling. **The vault is only included in the LLM prompt when the goal contains one of ~20 form-related keywords** (`fill`, `form`, `register`, `signup`, `apply`, `checkout`, `booking`, `my name`, `my address`, etc.). Chat Mode, Voice Mode, and workflow replay never see your vault, regardless of what's in the message.
+### In-Page Assistant
+A floating button on every page. Hover for actions — **Summarize**, **Ask** (a mini Q&A about the page), **Translate** (pick a language), and **Extract text (OCR)** — each streaming the model's reply into a draggable card, right on the page.
 
 ### Smart Suggestions
 A pool of 30+ pre-built task suggestions. A few random chips rotate on each session for one-tap launches.
@@ -209,8 +205,8 @@ A pool of 30+ pre-built task suggestions. A few random chips rotate on each sess
 ┌────────────────────────────────────────────────────────────────┐
 │  SIDE PANEL (sidepanel/sidepanel.html + sidepanel.js)          │
 │  • Chat view, agent log, voice bar           │
-│  • Provider/model settings, workflow controls, vault           │
-│  • VoiceController: STT (Web Speech / Groq Whisper) + TTS      │
+│  • Provider/model settings                                     │
+│  • VoiceController: STT (Web Speech               ) + TTS      │
 │  • Renders marked.js (markdown) + KaTeX (math) for chat        │
 │  ↕ chrome.runtime.sendMessage                                  │
 ├────────────────────────────────────────────────────────────────┤
@@ -227,7 +223,6 @@ A pool of 30+ pre-built task suggestions. A few random chips rotate on each sess
 │    iframes via runAt:"document_idle", all_frames:true)         │
 │  • Ranking (size, viewport-proximity, goal-keyword match)      │
 │  • Action execution (fallback synthetic events when CDP off)   │
-│  • Workflow recording (clicks, typing, navigation across tabs) │
 │  • Set-of-Marks overlay rendering for vision tiers             │
 └────────────────────────────────────────────────────────────────┘
 ```
@@ -255,7 +250,7 @@ Every typed message and every spoken phrase goes through `CLASSIFY_MESSAGE` — 
 
 ### Voice pipeline
 
-The `VoiceController` (in `sidepanel.js`) runs the speech loop entirely client-side. **STT** is either the browser's `webkitSpeechRecognition` (continuous, with a silence-timeout that finalizes an utterance) or a **Groq Whisper** path that records the mic with `MediaRecorder`, slices utterances with a small Web-Audio volume VAD, and POSTs the clip to Groq's transcription endpoint. Both feed the same router. **TTS** uses on-device `speechSynthesis` with a watchdog (Chrome's `onend` is unreliable) so the Speaking→Listening transition never gets stuck. Voice chat uses a **separate** persona + in-memory history on the background side, so it never affects typed chat.
+The `VoiceController` (in `sidepanel.js`) runs the speech loop entirely client-side. **STT** uses the browser's `webkitSpeechRecognition` (continuous, with a silence-timeout that finalizes an utterance) and feeds the router. Voice Mode is unavailable in Brave, which disables that service. **TTS** uses on-device `speechSynthesis` with a watchdog (Chrome's `onend` is unreliable) so the Speaking→Listening transition never gets stuck. Voice chat uses a **separate** persona + in-memory history on the background side, so it never affects typed chat.
 
 ### Vision (Set-of-Marks)
 
@@ -284,7 +279,7 @@ The sidebar uses **marked.js** (markdown → HTML, GFM extensions enabled: table
 
 > **Model slots per provider:** Agent Model · Vision Model · Chat Model. Pick a frontier reasoning model for the agent, a vision-capable model for the visual escalation tiers, a cheap/fast model for chat. The "Custom" dropdown entry on Ollama Cloud lets you paste any free-form model name — including ones released after this build.
 >
-> **Voice transcription** (optional) uses **Groq Whisper** and is configured separately under Settings → Speech-to-Text — it is independent of the chat/agent LLM provider above.
+> **Voice transcription** uses the browser's built-in speech recognition (Chrome/Edge). It is not available in Brave.
 
 ---
 
@@ -324,15 +319,13 @@ git clone https://github.com/profoncode-debug/WebWright/
 4. Math equations, tables, and code render properly — and it re-grounds if you switch pages
 
 ### Talk to it hands-free (Voice Mode)
-1. Click the **mic** button in the side panel
-2. (On Brave, or for best accuracy) set Settings → Speech-to-Text to **Groq Whisper** and paste a free Groq key
-3. Just talk — ask a question and it answers aloud, or say *"open Gmail and start a new email"* and it runs the task, then resumes listening
+1. Click the **mic** button in the side panel (Chrome/Edge — Voice Mode isn't available in Brave)
+2. Just talk — ask a question and it answers aloud, or say *"open Gmail and start a new email"* and it runs the task, then resumes listening
 
-### Fill a form
-1. Open the **Personal Info** drawer (person icon), save your details
-2. Navigate to a form page
-3. Type: *"Fill this form with my saved info"*
-4. The vault is included in the prompt only because your goal matched the form-fill keyword list
+### Summarize, translate, or OCR a page
+1. Hover the floating **assistant ball** at the bottom-right of any page
+2. Pick **Summarize**, **Ask**, **Translate**, or **Extract text (OCR)**
+3. The reply streams into an on-page card — drag it, copy it, or open the side panel to keep chatting
 
 ---
 
@@ -367,9 +360,9 @@ agentic-browser-ext/
 ├── background/
 │   └── background.js        # Agent loop, LLM call, CDP dispatch, intent
 │                            # classifier, vision escalation,
-│                            # voice chat handler (~4,800 LoC)
+│                            # voice chat handler (~4,100 LoC)
 ├── content/
-│   └── content.js           # DOM extraction, ranking, SoM overlay, replay
+│   └── content.js           # DOM extraction, ranking, SoM overlay, in-page assistant
 ├── sidepanel/
 │   ├── sidepanel.html       # Chat, agent log, drawers, voice bar
 │   └── sidepanel.js         # UI logic, markdown + math, settings, VoiceController
@@ -400,8 +393,7 @@ agentic-browser-ext/
 | LLM Timeout | 100 s | Max wait per LLM call (overridable per call type) |
 | Wall Timeout | 300 s | Max total task duration |
 | Chat Mode | Pro | Default chat-input mode (Pro attaches screenshot; switch to Quick from pill) |
-| Speech-to-Text Engine | Browser (Chrome) | Voice transcription engine — Browser or **Groq Whisper** (auto-used on Brave) |
-| Groq API Key | — | Stored locally; required only when the Groq Whisper engine is selected |
+| Voice Mode | Browser speech (Chrome/Edge) | Uses the browser's built-in speech recognition; not available in Brave |
 
 ---
 
@@ -413,7 +405,7 @@ WebAgent Labs requests only what it needs to run as a browser agent. Full per-pe
 |------------|-----|
 | `activeTab` / `tabs` | Identify the active tab, inject the content script, capture screenshots via `chrome.tabs.captureVisibleTab`, drive `chrome.tabs.create` / `update` / `remove` for the agent's working tab |
 | `scripting` | `chrome.scripting.executeScript` injects `content/content.js` for DOM extraction and action execution |
-| `storage` | `chrome.storage.local` persists settings, API keys, Personal Info Vault, workflows. `chrome.storage.sync` is **not** used — data never leaves the device |
+| `storage` | `chrome.storage.local` persists settings, API keys, and the current chat session. `chrome.storage.sync` is **not** used — data never leaves the device |
 | `sidePanel` | Display the WebAgent Labs sidebar UI |
 | `webNavigation` | One `chrome.webNavigation.onHistoryStateUpdated` listener — detects React-Router / Next.js SPA navigations so the agent re-perceives the page state |
 | `debugger` | Powers the CDP input dispatcher. Attached when an Agent task starts, detached when it ends. Only `Input.*` and `Network.*` CDP domains used (the latter purely for request-count idle detection — bodies never inspected). Never used for DOM introspection, JS evaluation, cookie/localStorage access, or background activity |
@@ -429,7 +421,7 @@ WebAgent Labs requests only what it needs to run as a browser agent. Full per-pe
 
 WebAgent Labs stores all your data **locally** on your device. It only sends data to the LLM provider **you** choose and configure. There are no first-party servers, analytics, or telemetry.
 
-**Voice Mode disclosure:** text-to-speech is fully on-device. Speech-to-text sends your microphone audio to a transcription service — **Google's** speech backend when using the default Browser engine, or **Groq** when you select the Groq Whisper engine (the default on Brave). No audio is stored by WebAgent Labs; it is sent only to produce a transcript and then discarded.
+**Voice Mode disclosure:** text-to-speech is fully on-device. Speech-to-text sends your microphone audio to your browser's built-in speech service (**Google's** backend on Chromium) only while Voice Mode is on. Voice Mode is not available in Brave. No audio is stored by WebAgent Labs; it is sent only to produce a transcript and then discarded.
 
 The full policy is in [`privacy-policy.html`](privacy-policy.html). It also contains a **Disclaimer of Liability**:
 
