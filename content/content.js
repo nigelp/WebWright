@@ -1525,6 +1525,62 @@
       }
       .wa-ask-send:hover { background: #E8927A; }
       .wa-ask-send svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+      /* ── Hide (×) satellite + scoped dismiss menu ── */
+      .wa-x {
+        position: absolute; top: -6px; right: -6px; z-index: 2;
+        width: 18px; height: 18px; border-radius: 50%;
+        background: #2A2420; border: 1px solid rgba(255,255,255,.18);
+        color: #D8D2CC; display: flex; align-items: center; justify-content: center;
+        cursor: pointer; padding: 0; opacity: 0; pointer-events: none;
+        transition: opacity .15s ease, transform .15s ease;
+      }
+      .wa-wrap:hover .wa-x, .wa-x:focus-visible, .wa-wrap.dismiss-open .wa-x { opacity: 1; pointer-events: auto; }
+      .wa-x:hover { transform: scale(1.12); background: #3B332D; color: #fff; }
+      .wa-x svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; pointer-events: none; }
+      .wa-dismiss {
+        position: absolute; right: 0; bottom: calc(100% + 8px);
+        background: #211D1A; border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
+        padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.4); min-width: 210px;
+        opacity: 0; transform: translateY(6px); pointer-events: none;
+        transition: opacity .16s ease, transform .16s ease;
+      }
+      .wa-wrap.dismiss-open .wa-dismiss { opacity: 1; transform: translateY(0); pointer-events: auto; }
+      .wa-dismiss-title { font-size: 11px; color: #A39A92; padding: 5px 11px 6px; }
+      .wa-bye {
+        position: absolute; right: 0; bottom: calc(100% + 8px);
+        background: #211D1A; color: #D8D2CC; border: 1px solid rgba(255,255,255,.1);
+        border-radius: 10px; padding: 8px 12px; font-size: 12px; white-space: nowrap;
+        box-shadow: 0 10px 30px rgba(0,0,0,.4);
+      }
+      /* Ball snapped to the LEFT edge → menus open left-aligned so they stay on screen */
+      .wa-wrap.left-side .wa-menu, .wa-wrap.left-side .wa-dismiss, .wa-wrap.left-side .wa-bye { right: auto; left: 0; }
+
+      /* ── Light theme (auto via prefers-color-scheme, manual via card toggle) ── */
+      .wa-wrap.light .wa-menu, .wa-wrap.light .wa-dismiss {
+        background: #FFFFFF; border-color: rgba(0,0,0,.1);
+        box-shadow: 0 10px 30px rgba(0,0,0,.18);
+      }
+      .wa-wrap.light .wa-menu-item { color: #241E19; }
+      .wa-wrap.light .wa-dismiss-title { color: #6E655D; }
+      .wa-wrap.light .wa-x { background: #EFE8E2; border-color: rgba(0,0,0,.15); color: #4A423B; }
+      .wa-wrap.light .wa-bye { background: #FFFFFF; color: #4A423B; border-color: rgba(0,0,0,.12); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+      .wa-card.light { background: #FAF7F3; color: #241E19; border-color: rgba(0,0,0,.12); box-shadow: 0 16px 44px rgba(0,0,0,.22); }
+      .wa-card.light .wa-card-head { background: #F3EDE7; border-bottom-color: rgba(0,0,0,.08); }
+      .wa-card.light .wa-card-title { color: #241E19; }
+      .wa-card.light .wa-iconbtn { color: #6E655D; }
+      .wa-card.light .wa-iconbtn:hover { background: rgba(0,0,0,.07); color: #241E19; }
+      .wa-card.light .wa-card-body { color: #3A332C; }
+      .wa-card.light .wa-card-body strong, .wa-card.light .wa-card-body h4 { color: #17120E; }
+      .wa-card.light .wa-card-foot { background: #F3EDE7; border-top-color: rgba(0,0,0,.08); }
+      .wa-card.light .wa-foot-note { color: #8A8078; }
+      .wa-card.light .wa-ask-row { background: #F3EDE7; border-top-color: rgba(0,0,0,.08); }
+      .wa-card.light .wa-ask-input, .wa-card.light .wa-inline-input { background: #FFFFFF; color: #241E19; border-color: rgba(0,0,0,.16); }
+      .wa-card.light .wa-chip { background: #EFE8E2; color: #241E19; border-color: rgba(0,0,0,.08); }
+      .wa-card.light .wa-q { color: #241E19; }
+      .wa-card.light .wa-a { color: #3A332C; }
+      .wa-card.light .wa-a strong, .wa-card.light .wa-a h4 { color: #17120E; }
+      .wa-card.light .wa-hint, .wa-card.light .wa-toast { color: #6E655D; }
     `;
 
     const BALL_ICON = '<svg viewBox="0 0 24 24"><path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7L12 2z"/><circle cx="13.5" cy="11" r="3"/><line x1="15.7" y1="13.2" x2="18" y2="15.5"/></svg>';
@@ -1532,8 +1588,13 @@
     const CLOSE_ICON = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
     const COPY_ICON = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
     const SEND_ICON = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+    const SUN_ICON  = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+    const MOON_ICON = '<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+    const WA_HOST = location.hostname.replace(/^www\./, "");
 
     let shadow = null, wrap = null, ball = null, menu = null;
+    let dismissMenu = null, xBtn = null;
     let card = null, cardBody = null, cardTitle = null, askRow = null, askInput = null;
     let activePort = null;
     let busy = false;
@@ -1594,8 +1655,39 @@
       });
       makeBallDraggable();
 
+      // × satellite: scoped dismissal instead of a one-way kill switch
+      xBtn = document.createElement("button");
+      xBtn.className = "wa-x";
+      xBtn.type = "button";
+      xBtn.setAttribute("aria-label", "Hide assistant");
+      xBtn.title = "Hide assistant";
+      xBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      xBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (wrap.classList.contains("dismiss-open")) closeDismiss(); else openDismiss();
+      });
+
+      dismissMenu = document.createElement("div");
+      dismissMenu.className = "wa-dismiss";
+      dismissMenu.innerHTML = '<div class="wa-dismiss-title">Hide this assistant?</div>';
+      [
+        { label: "Hide until next visit", run: hideForSession },
+        { label: "Hide on this site", run: hideForSite },
+        { label: "Turn off everywhere", run: turnOffEverywhere }
+      ].forEach(function (o) {
+        const item = document.createElement("div");
+        item.className = "wa-menu-item";
+        item.innerHTML = "<span></span>";
+        item.querySelector("span").textContent = o.label;
+        item.addEventListener("click", function (e) { e.stopPropagation(); o.run(); });
+        dismissMenu.appendChild(item);
+      });
+
       wrap.appendChild(menu);
+      wrap.appendChild(dismissMenu);
       wrap.appendChild(ball);
+      wrap.appendChild(xBtn);
+      wrap.addEventListener("mouseleave", closeDismiss);
       // Open the menu only when the pointer is on the ball (or already on the
       // menu) — not when merely near the widget. A short close delay bridges the
       // gap between the ball and the menu above it.
@@ -1609,12 +1701,125 @@
       shadow.appendChild(wrap);
       shadow.appendChild(card);
       document.documentElement.appendChild(host);
+
+      restoreBallPosition();
+      initWidgetTheme();
       return host;
     }
 
-    function openMenu() { if (menuTimer) { clearTimeout(menuTimer); menuTimer = null; } if (!busy) wrap.classList.add("open"); }
+    function openMenu() { if (menuTimer) { clearTimeout(menuTimer); menuTimer = null; } if (!busy && !wrap.classList.contains("dismiss-open")) wrap.classList.add("open"); }
     function scheduleCloseMenu() { menuTimer = setTimeout(closeMenu, 180); }
     function closeMenu() { if (menuTimer) { clearTimeout(menuTimer); menuTimer = null; } wrap.classList.remove("open"); }
+
+    /* ── Scoped dismissal (× button): session / site / everywhere ── */
+    function openDismiss() { closeMenu(); wrap.classList.add("dismiss-open"); }
+    function closeDismiss() { wrap.classList.remove("dismiss-open"); }
+
+    function showByeToast(text, then) {
+      try {
+        const t = document.createElement("div");
+        t.className = "wa-bye";
+        t.textContent = text;
+        wrap.appendChild(t);
+        setTimeout(function () { try { t.remove(); } catch {} if (then) then(); }, 1700);
+      } catch (e) { if (then) then(); }
+    }
+
+    function hideForSession() {
+      try { sessionStorage.setItem("__waHidden", "1"); } catch (e) {}
+      unmount();
+    }
+
+    function hideForSite() {
+      closeDismiss();
+      showByeToast("Hidden on this site — undo in side panel Settings.", function () {
+        try {
+          chrome.storage.local.get("waHiddenSites", function (res) {
+            const list = Array.isArray(res && res.waHiddenSites) ? res.waHiddenSites : [];
+            if (list.indexOf(WA_HOST) < 0) list.push(WA_HOST);
+            chrome.storage.local.set({ waHiddenSites: list }); // onChanged handles the unmount
+          });
+        } catch (e) { unmount(); }
+      });
+    }
+
+    function turnOffEverywhere() {
+      closeDismiss();
+      showByeToast("Turned off — re-enable in side panel Settings.", function () {
+        try {
+          chrome.storage.local.get("agentConfig", function (res) {
+            const cfg = (res && res.agentConfig) || {};
+            cfg.floatingAssistant = false;
+            chrome.storage.local.set({ agentConfig: cfg }); // onChanged handles the unmount
+          });
+        } catch (e) { unmount(); }
+      });
+    }
+
+    /* ── Theme: auto (OS) by default, shared manual override with the side panel ── */
+    let waTheme = "dark";
+
+    function applyWidgetTheme(t) {
+      waTheme = t === "light" ? "light" : "dark";
+      if (wrap) wrap.classList.toggle("light", waTheme === "light");
+      if (card) {
+        card.classList.toggle("light", waTheme === "light");
+        const tb = card.querySelector(".wa-theme");
+        if (tb) {
+          tb.innerHTML = waTheme === "light" ? MOON_ICON : SUN_ICON;
+          tb.title = waTheme === "light" ? "Switch to dark" : "Switch to light";
+        }
+      }
+    }
+
+    function initWidgetTheme() {
+      let auto = "dark";
+      try {
+        if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) auto = "light";
+      } catch (e) {}
+      applyWidgetTheme(auto);
+      try {
+        chrome.storage.local.get("webwright.theme", function (res) {
+          const t = res && res["webwright.theme"];
+          if (t === "light" || t === "dark") applyWidgetTheme(t);
+        });
+      } catch (e) {}
+    }
+
+    /* ── Ball position: persisted per-site (global fallback), snapped to an edge ── */
+    function applyBallPosition(side, top) {
+      const wh = wrap.offsetHeight || 46;
+      const t = Math.max(4, Math.min(top, window.innerHeight - wh - 4));
+      wrap.style.top = t + "px"; wrap.style.bottom = "auto";
+      if (side === "left") { wrap.style.left = "18px"; wrap.style.right = "auto"; }
+      else { wrap.style.right = "18px"; wrap.style.left = "auto"; }
+      wrap.classList.toggle("left-side", side === "left");
+    }
+
+    function restoreBallPosition() {
+      try {
+        chrome.storage.local.get("waBallPos", function (res) {
+          const map = res && res.waBallPos;
+          const pos = map && (map[WA_HOST] || map.__global);
+          if (pos && wrap) applyBallPosition(pos.side, pos.top);
+        });
+      } catch (e) {}
+    }
+
+    function snapAndSaveBallPosition() {
+      const r = wrap.getBoundingClientRect();
+      const side = (r.left + r.width / 2) < window.innerWidth / 2 ? "left" : "right";
+      applyBallPosition(side, r.top);
+      try {
+        chrome.storage.local.get("waBallPos", function (res) {
+          const map = (res && res.waBallPos) || {};
+          const pos = { side: side, top: Math.round(r.top) };
+          map[WA_HOST] = pos;
+          map.__global = pos;
+          chrome.storage.local.set({ waBallPos: map });
+        });
+      } catch (e) {}
+    }
 
     function buildCard() {
       const c = document.createElement("div");
@@ -1623,6 +1828,7 @@
         '<div class="wa-card-head">' +
           '<span class="wa-dot"></span>' +
           '<span class="wa-card-title">Summary</span>' +
+          '<button class="wa-iconbtn wa-theme" title="Toggle theme">' + SUN_ICON + '</button>' +
           '<button class="wa-iconbtn wa-copy" title="Copy">' + COPY_ICON + '</button>' +
           '<button class="wa-iconbtn wa-close" title="Close">' + CLOSE_ICON + '</button>' +
         '</div>' +
@@ -1641,6 +1847,12 @@
       askInput = c.querySelector(".wa-ask-input");
       c.querySelector(".wa-close").addEventListener("click", closeCard);
       c.querySelector(".wa-copy").addEventListener("click", copySummary);
+      c.querySelector(".wa-theme").addEventListener("click", function () {
+        const next = waTheme === "light" ? "dark" : "light";
+        applyWidgetTheme(next);
+        // Shared preference — the side panel follows it live, and vice versa.
+        try { chrome.storage.local.set({ "webwright.theme": next }); } catch (e) {}
+      });
       c.querySelector(".wa-ask").addEventListener("click", askInSidePanel);
       c.querySelector(".wa-ask-send").addEventListener("click", submitAsk);
       askInput.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); submitAsk(); } });
@@ -1700,6 +1912,7 @@
         if (!down) return;
         down = false;
         ball.classList.remove("dragging");
+        if (moved) snapAndSaveBallPosition(); // snap to the nearest edge + remember it
         suppressClick = moved;            // swallow the click that follows a drag
         setTimeout(function () { suppressClick = false; }, 0);
       });
@@ -1710,8 +1923,14 @@
     function positionCardNearBall() {
       if (!wrap) return;
       const r = wrap.getBoundingClientRect();
-      card.style.left = "auto";
-      card.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + "px";
+      // Align the card to whichever edge the ball lives on so it stays on screen.
+      if ((r.left + r.width / 2) < window.innerWidth / 2) {
+        card.style.right = "auto";
+        card.style.left = Math.max(8, Math.round(r.left)) + "px";
+      } else {
+        card.style.left = "auto";
+        card.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + "px";
+      }
       let avail;
       if (r.top <= window.innerHeight / 2) {
         card.style.bottom = "auto";
@@ -2023,16 +2242,39 @@
       mountedHost = null; window.__waAssistantMounted = false;
     }
 
+    // Visibility = global setting AND not hidden-on-this-site AND not hidden-this-session.
+    let lastCfg = {};
+    let lastHiddenSites = [];
+
+    function sessionHidden() {
+      try { return sessionStorage.getItem("__waHidden") === "1"; } catch (e) { return false; }
+    }
+    function siteHidden() {
+      return Array.isArray(lastHiddenSites) && lastHiddenSites.some(function (h) {
+        return WA_HOST === h || WA_HOST.endsWith("." + h);
+      });
+    }
+    function syncMount() {
+      const show = lastCfg.floatingAssistant !== false && !siteHidden() && !sessionHidden();
+      if (show && !mountedHost) mount();
+      else if (!show && mountedHost) unmount();
+    }
+
     try {
-      chrome.storage.local.get("agentConfig", function (res) {
-        const cfg = (res && res.agentConfig) || {};
-        if (cfg.floatingAssistant !== false) mount();
+      chrome.storage.local.get(["agentConfig", "waHiddenSites"], function (res) {
+        lastCfg = (res && res.agentConfig) || {};
+        lastHiddenSites = (res && res.waHiddenSites) || [];
+        syncMount();
       });
       chrome.storage.onChanged.addListener(function (changes, area) {
-        if (area !== "local" || !changes.agentConfig) return;
-        const nv = changes.agentConfig.newValue || {};
-        if (nv.floatingAssistant === false) unmount();
-        else if (!mountedHost) mount();
+        if (area !== "local") return;
+        if (changes.agentConfig) lastCfg = changes.agentConfig.newValue || {};
+        if (changes.waHiddenSites) lastHiddenSites = changes.waHiddenSites.newValue || [];
+        if (changes["webwright.theme"]) {
+          const t = changes["webwright.theme"].newValue;
+          if (t === "light" || t === "dark") applyWidgetTheme(t);
+        }
+        if (changes.agentConfig || changes.waHiddenSites) syncMount();
       });
     } catch (e) {
       // storage unavailable for some reason — default to showing the ball

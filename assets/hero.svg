@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="250" viewBox="0 0 1000 250" role="img" aria-label="WebAgent Labs — Built for action, not just browsing">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16120F"/>
+      <stop offset="1" stop-color="#221C18"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" spreadMethod="reflect"
+                    gradientTransform="translate(0,0)">
+      <stop offset="0" stop-color="#D97757"/>
+      <stop offset=".45" stop-color="#EBA088"/>
+      <stop offset=".55" stop-color="#F7D3C2"/>
+      <stop offset=".65" stop-color="#EBA088"/>
+      <stop offset="1" stop-color="#D97757"/>
+      <animateTransform attributeName="gradientTransform" type="translate"
+                        values="-260 0; 260 0; -260 0" dur="5.5s" repeatCount="indefinite"/>
+    </linearGradient>
+    <filter id="blur70" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="55"/></filter>
+    <clipPath id="round"><rect width="1000" height="250" rx="18"/></clipPath>
+    <style>
+      .sans { font-family: 'Segoe UI', -apple-system, 'Helvetica Neue', Arial, sans-serif; }
+      .mono { font-family: 'Cascadia Code', Consolas, 'Courier New', monospace; }
+      .pdot { animation: pdot 1.8s ease-in-out infinite; transform-origin: 318px 63px; }
+      @keyframes pdot { 0%,100% { opacity:.55; transform:scale(1); } 55% { opacity:1; transform:scale(1.45); } }
+      .rise { opacity:0; transform: translateY(14px); animation: rise .9s cubic-bezier(.2,.7,.2,1) forwards; }
+      .d1 { animation-delay:.1s } .d2 { animation-delay:.3s } .d3 { animation-delay:.55s } .d4 { animation-delay:.8s }
+      @keyframes rise { to { opacity:1; transform: translateY(0); } }
+    </style>
+  </defs>
+
+  <g clip-path="url(#round)">
+    <rect width="1000" height="250" fill="url(#bg)"/>
+    <circle cx="880" cy="10" r="150" fill="#D97757" opacity=".16" filter="url(#blur70)">
+      <animateTransform attributeName="transform" type="translate" values="0 0; -50 30; 0 0" dur="9s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="110" cy="250" r="140" fill="#B85C3E" opacity=".15" filter="url(#blur70)">
+      <animateTransform attributeName="transform" type="translate" values="0 0; 55 -25; 0 0" dur="11s" repeatCount="indefinite"/>
+    </circle>
+
+    <g class="rise d1">
+      <circle class="pdot" cx="318" cy="63" r="4" fill="#E8927A"/>
+      <text class="mono" x="334" y="68" font-size="13" letter-spacing="4" fill="#E8927A">AGENTIC AI · LIVES IN YOUR BROWSER</text>
+    </g>
+
+    <text class="sans rise d2" x="500" y="136" text-anchor="middle" font-size="52" font-weight="700" fill="#F5F0EB" letter-spacing="-1.5">Built for <tspan fill="url(#shine)">action</tspan>, not just browsing.</text>
+
+    <text class="sans rise d3" x="500" y="176" text-anchor="middle" font-size="17" fill="#A89D93">It sees the page, reasons about it, and does the clicking, typing and navigating for you.</text>
+
+    <text class="mono rise d4" x="500" y="219" text-anchor="middle" font-size="12" letter-spacing="2" fill="#7E7269">CHROME · EDGE · BRAVE · OPERA · ARC&#160;&#160;&#160;&#160;|&#160;&#160;&#160;&#160;8 LLM PROVIDERS&#160;&#160;&#160;&#160;|&#160;&#160;&#160;&#160;FREE WITH OLLAMA</text>
+  </g>
+  <rect width="999" height="249" x=".5" y=".5" rx="18" fill="none" stroke="#D97757" stroke-opacity=".35"/>
+</svg>

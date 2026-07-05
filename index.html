@@ -8,9 +8,365 @@
   <link rel="icon" type="image/png" href="icons/icon128.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
+
+  <style>
+  /* ═════════════ One-page landing: demo-first, scroll reveals, mobile-first ═════════════ */
+
+  /* ── Scroll-reveal primitives ── */
+  .reveal { opacity: 0; transform: translateY(26px); transition: opacity .7s cubic-bezier(.2,.7,.2,1), transform .7s cubic-bezier(.2,.7,.2,1); transition-delay: var(--d, 0s); }
+  .reveal.in { opacity: 1; transform: translateY(0); }
+  @media (prefers-reduced-motion: reduce) {
+    .reveal { opacity: 1; transform: none; transition: none; }
+  }
+
+  /* ── Hero (compact, demo right below) ── */
+  .hero2 { position: relative; overflow: hidden; padding: 54px 20px 6px; text-align: center; }
+  .aurora { position: absolute; border-radius: 50%; filter: blur(90px); pointer-events: none; }
+  .aurora.one   { width: 620px; height: 620px; background: rgba(217,119,87,.20); top: -300px; left: 6%;  animation: aur1 16s ease-in-out infinite; }
+  .aurora.two   { width: 520px; height: 520px; background: rgba(184,92,62,.16);  top: -200px; right: 2%; animation: aur2 20s ease-in-out infinite; }
+  @keyframes aur1 { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(60px,30px) scale(1.12); } }
+  @keyframes aur2 { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(-70px,40px) scale(.92); } }
+
+  .h2-eyebrow {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-family: 'JetBrains Mono', monospace; font-size: 11.5px; letter-spacing: 3px; text-transform: uppercase;
+    color: var(--accent-2); background: rgba(217,119,87,.08);
+    border: 1px solid rgba(217,119,87,.25); border-radius: 999px; padding: 7px 16px;
+    position: relative; z-index: 1;
+  }
+  .h2-eyebrow .pdot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); animation: pdot 1.8s ease-in-out infinite; }
+  @keyframes pdot { 0%,100% { box-shadow: 0 0 0 0 rgba(232,146,122,.55); } 55% { box-shadow: 0 0 0 7px rgba(232,146,122,0); } }
+
+  .h2-title {
+    font-family: 'Fraunces', serif; font-weight: 700;
+    font-size: clamp(38px, 6.4vw, 68px); line-height: 1.04; letter-spacing: -1.8px;
+    margin: 20px auto 0; max-width: 900px; position: relative; z-index: 1;
+  }
+  .grad-word {
+    background: linear-gradient(100deg, #D97757 10%, #EBA088 38%, #F5C9B4 50%, #EBA088 62%, #D97757 90%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    animation: shine 5.5s ease-in-out infinite;
+  }
+  @keyframes shine { 0%,100% { background-position: 0% 0; } 50% { background-position: 100% 0; } }
+  .h2-sub {
+    font-size: clamp(15px, 1.9vw, 18px); line-height: 1.55; color: rgba(245,240,235,.62);
+    max-width: 640px; margin: 16px auto 0; position: relative; z-index: 1;
+  }
+  .hero2 .hero-cta { margin-top: 24px; position: relative; z-index: 1; }
+
+  /* ── Demo (top of page, right under the headline) ── */
+  .demo-wrap { padding: 30px 14px 6px; max-width: 1120px; margin: 0 auto; position: relative; }
+  .demo-cap { display: flex; justify-content: center; margin-bottom: 12px; min-height: 30px; }
+  .cap-pill {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
+    color: var(--accent-2); border: 1px solid rgba(217,119,87,.3); background: rgba(217,119,87,.08);
+    border-radius: 999px; padding: 6px 15px;
+    transition: opacity .4s ease, transform .4s ease;
+  }
+  .cap-pill.swap { opacity: 0; transform: translateY(6px); }
+  .cap-pill .cp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); animation: pdot 1.6s ease-in-out infinite; }
+
+  .demo-shell {
+    position: relative; border-radius: 18px; overflow: hidden;
+    aspect-ratio: 1280 / 720;
+    border: 1px solid rgba(217,119,87,.25);
+    box-shadow: 0 30px 90px -30px rgba(0,0,0,.7), 0 0 80px -30px rgba(217,119,87,.35);
+    background: #16120F;
+  }
+  .demo-shell::before {
+    content: ""; position: absolute; inset: -1px; border-radius: 18px; padding: 1px; pointer-events: none; z-index: 9;
+    background: linear-gradient(130deg, rgba(232,146,122,.55), rgba(232,146,122,0) 30%, rgba(232,146,122,0) 70%, rgba(184,92,62,.45));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  .hero-badges { margin: 18px auto 0; }
+
+  #demo { position: absolute; top: 0; left: 0; width: 1280px; height: 720px; transform-origin: top left;
+    font-family: 'Inter', sans-serif; color: #F5F0EB;
+    background:
+      radial-gradient(700px 400px at 85% -10%, rgba(217,119,87,.14), transparent 60%),
+      radial-gradient(600px 420px at 0% 110%, rgba(184,92,62,.12), transparent 60%),
+      linear-gradient(160deg, #16120F, #1E1916);
+  }
+  #demo * { box-sizing: border-box; }
+
+  .dbrowser { position: absolute; left: 44px; right: 44px; top: 36px; bottom: 36px;
+    border-radius: 14px; overflow: hidden; display: flex; flex-direction: column;
+    background: #211D1A; border: 1px solid rgba(255,255,255,.09);
+    box-shadow: 0 24px 60px rgba(0,0,0,.5);
+    transition: filter .6s ease, opacity .6s ease; }
+  .dbrowser.dim { filter: blur(7px) brightness(.55); }
+  .dbt { flex: 0 0 44px; display: flex; align-items: center; gap: 14px; padding: 0 16px;
+    background: #2A2420; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .dtl { display: flex; gap: 6px; }
+  .dtl i { width: 11px; height: 11px; border-radius: 50%; }
+  .dtl i:nth-child(1) { background: #E8695A; } .dtl i:nth-child(2) { background: #E8B44F; } .dtl i:nth-child(3) { background: #5FBF77; }
+  .daddr { flex: 1; max-width: 430px; margin: 0 auto; display: flex; align-items: center; gap: 8px;
+    background: #191512; border: 1px solid rgba(255,255,255,.07); border-radius: 8px;
+    padding: 6px 12px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: rgba(245,240,235,.6); }
+  .daddr svg { width: 11px; height: 11px; stroke: #5FBF77; fill: none; stroke-width: 2.4; }
+  .dwin { flex: 1; display: flex; min-height: 0; }
+
+  .dpage { flex: 1; position: relative; background: #FAF7F3; color: #241E19; min-width: 0; overflow: hidden; }
+  .dph { display: flex; align-items: center; gap: 18px; padding: 14px 22px;
+    background: #fff; border-bottom: 1px solid rgba(0,0,0,.07); }
+  .dplogo { font-weight: 700; font-size: 17px; letter-spacing: -.4px; }
+  .dplogo b { color: #D97757; }
+  .dsearch { flex: 1; max-width: 400px; display: flex; align-items: center; gap: 8px;
+    background: #F3EDE7; border: 2px solid transparent; border-radius: 10px; padding: 9px 13px;
+    font-size: 13px; color: #241E19; transition: border-color .25s, box-shadow .25s; position: relative; }
+  .dsearch.focus { border-color: #D97757; box-shadow: 0 0 0 4px rgba(217,119,87,.18); background: #fff; }
+  .dsearch svg { width: 14px; height: 14px; stroke: #8A8078; fill: none; stroke-width: 2.2; flex: 0 0 auto; }
+  .dsearch .ph { color: #A69B90; }
+  .dsearch .ph.off { display: none; }
+  .dcaret { display: none; width: 2px; height: 15px; background: #D97757; animation: blink 1s steps(2) infinite; }
+  .dsearch.focus .dcaret { display: inline-block; }
+  @keyframes blink { 0%,50% { opacity: 1; } 50.1%,100% { opacity: 0; } }
+  .dcart { margin-left: auto; position: relative; width: 38px; height: 38px; border-radius: 10px;
+    background: #F3EDE7; display: flex; align-items: center; justify-content: center; }
+  .dcart svg { width: 18px; height: 18px; stroke: #241E19; fill: none; stroke-width: 2; }
+  .dbadge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; border-radius: 9px;
+    background: #D97757; color: #fff; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; padding: 0 5px;
+    transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+  .dbadge.bump { transform: scale(1.55); }
+
+  .dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 18px 22px; }
+  .dcard { position: relative; background: #fff; border: 1px solid rgba(0,0,0,.08); border-radius: 12px;
+    padding: 10px; transition: box-shadow .3s, border-color .3s, transform .3s; }
+  .dcard.hot { border-color: #D97757; box-shadow: 0 0 0 3px rgba(217,119,87,.25), 0 12px 26px rgba(0,0,0,.12); transform: translateY(-2px); }
+  .dimg { height: 96px; border-radius: 8px; margin-bottom: 9px;
+    display: flex; align-items: center; justify-content: center; font-size: 34px; opacity: .95; }
+  .i1 { background: linear-gradient(135deg, #2A2420, #6b4a3a); }
+  .i2 { background: linear-gradient(135deg, #24303c, #4d6a80); }
+  .i3 { background: linear-gradient(135deg, #2c2440, #5d4a80); }
+  .i4 { background: linear-gradient(135deg, #1f3a2c, #3f7a58); }
+  .i1::after, .i2::after, .i3::after, .i4::after { content: "🎧"; }
+  .dname { font-weight: 600; font-size: 13.5px; }
+  .dprice { color: #6E655D; font-size: 12px; margin-top: 2px; }
+  .dstar { color: #C98A2C; }
+  .dadd { margin-top: 9px; width: 100%; border: none; border-radius: 8px; padding: 8px 0;
+    background: #241E19; color: #fff; font-size: 12px; font-weight: 600; font-family: 'Inter', sans-serif;
+    transition: background .25s; }
+  .dadd.added { background: #1E8E5A; }
+
+  .som { position: absolute; inset: 4px; border: 2.5px solid; border-radius: 10px; pointer-events: none;
+    opacity: 0; transform: scale(1.04); transition: opacity .25s ease, transform .25s ease; }
+  .som b { position: absolute; top: -11px; left: 8px; min-width: 20px; height: 20px; border-radius: 5px;
+    color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
+  .som.c2 { border-color: #1570EF; } .som.c2 b { background: #1570EF; }
+  .som.c3 { border-color: #12B76A; } .som.c3 b { background: #12B76A; }
+  .som.show { opacity: 1; transform: scale(1); }
+  .dscan { position: absolute; left: 0; right: 0; top: -12%; height: 12%; pointer-events: none; opacity: 0;
+    background: linear-gradient(180deg, rgba(34,211,238,0), rgba(34,211,238,.22), rgba(34,211,238,0));
+    border-bottom: 1.5px solid rgba(34,211,238,.6); }
+  .dscan.run { animation: scan 1s ease-in-out forwards; }
+  @keyframes scan { 0% { opacity: 1; top: -12%; } 90% { opacity: 1; } 100% { top: 100%; opacity: 0; } }
+
+  .fball { position: absolute; right: 20px; bottom: 18px; width: 42px; height: 42px; border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #E8927A, #D97757 70%);
+    box-shadow: 0 4px 14px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; z-index: 4; }
+  .fball.pulse { animation: fpulse 1.8s ease-in-out infinite; }
+  @keyframes fpulse { 0%,100% { box-shadow: 0 4px 14px rgba(0,0,0,.3), 0 0 0 0 rgba(217,119,87,.5); } 60% { box-shadow: 0 4px 14px rgba(0,0,0,.3), 0 0 0 12px rgba(217,119,87,0); } }
+  .fball svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2; }
+  .fmenu { position: absolute; right: 20px; bottom: 68px; width: 196px; z-index: 4;
+    background: #211D1A; border: 1px solid rgba(255,255,255,.09); border-radius: 12px; padding: 6px;
+    box-shadow: 0 12px 34px rgba(0,0,0,.4);
+    opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .25s, transform .25s; }
+  .fmenu.show { opacity: 1; transform: translateY(0); }
+  .fitem { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-radius: 8px;
+    color: #F5F0EB; font-size: 12.5px; transition: background .2s; }
+  .fitem svg { width: 14px; height: 14px; stroke: #D97757; fill: none; stroke-width: 2; }
+  .fitem.hot { background: rgba(217,119,87,.18); }
+  .fcard { position: absolute; right: 20px; bottom: 68px; width: 320px; z-index: 5;
+    background: #1A1715; border: 1px solid rgba(255,255,255,.1); border-radius: 13px; overflow: hidden;
+    box-shadow: 0 16px 44px rgba(0,0,0,.5);
+    opacity: 0; transform: translateY(10px) scale(.98); pointer-events: none; transition: opacity .3s, transform .3s; }
+  .fcard.show { opacity: 1; transform: translateY(0) scale(1); }
+  .fchead { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    background: #211D1A; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 12px; font-weight: 600; }
+  .fchead i { width: 7px; height: 7px; border-radius: 50%; background: #D97757; }
+  .fcbody { padding: 11px 13px; font-size: 12.5px; line-height: 1.55; color: #E8E2DC; min-height: 84px; }
+  .fcbody b { color: #fff; }
+  .fcur { display: inline-block; width: 6px; height: 12px; background: #D97757; border-radius: 1px;
+    vertical-align: text-bottom; animation: blink 1s steps(2) infinite; }
+
+  .dpanel { flex: 0 0 340px; background: #141110; border-left: 1px solid rgba(255,255,255,.07);
+    display: flex; flex-direction: column; min-height: 0; }
+  .dsph { flex: 0 0 42px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    background: #1A1715; border-bottom: 1px solid rgba(255,255,255,.06);
+    font-size: 13px; font-weight: 700; letter-spacing: -.3px; }
+  .dspmark { width: 22px; height: 22px; border-radius: 6px;
+    background: linear-gradient(135deg, #C2553F, #EBA088);
+    display: flex; align-items: center; justify-content: center; }
+  .dspmark svg { width: 11px; height: 11px; stroke: #fff; fill: none; stroke-width: 2.2; }
+  .dstream { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 9px; overflow: hidden; justify-content: flex-end; }
+  .ubub { align-self: flex-end; max-width: 88%; background: #D97757; color: #fff;
+    border-radius: 12px 12px 4px 12px; padding: 9px 12px; font-size: 12.5px; line-height: 1.5;
+    opacity: 0; transform: translateY(8px); transition: opacity .35s, transform .35s; }
+  .ubadge { align-self: flex-end; display: inline-flex; align-items: center; gap: 4px;
+    font-size: 9px; font-weight: 700; letter-spacing: .6px; color: #E8927A;
+    opacity: 0; transition: opacity .3s; }
+  .ubadge svg { width: 9px; height: 9px; stroke: currentColor; fill: none; stroke-width: 2; }
+  .albub { align-self: flex-start; width: 94%; background: #1A1715; border: 1px solid rgba(255,255,255,.07);
+    border-radius: 12px 12px 12px 4px; overflow: hidden;
+    opacity: 0; transform: translateY(8px); transition: opacity .35s, transform .35s; }
+  .ubub.in, .albub.in, .abub.in { opacity: 1; transform: translateY(0); }
+  .ubadge.in { opacity: 1; }
+  .alhead { display: flex; align-items: center; gap: 6px; padding: 8px 11px 6px;
+    font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: #E8B44F;
+    background: linear-gradient(90deg, rgba(217,119,87,.08), transparent); border-left: 2px solid #D97757; }
+  .alhead svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 2; }
+  .alhead .hw { display: inline; } .alhead .hd { display: none; }
+  .albub.done .alhead { color: #34d399; }
+  .albub.done .hw { display: none; } .albub.done .hd { display: inline; }
+  .almeta { margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 9px;
+    color: rgba(245,240,235,.45); text-transform: none; letter-spacing: 0; }
+  .alsteps { padding: 2px 11px 10px; }
+  .stp { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0;
+    opacity: 0; transform: translateY(6px); transition: opacity .35s, transform .35s; }
+  .stp.in { opacity: 1; transform: translateY(0); }
+  .stp + .stp { border-top: 1px solid rgba(255,255,255,.05); }
+  .sic { flex: 0 0 20px; width: 20px; height: 20px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(217,119,87,.12); border: 1px solid rgba(217,119,87,.3); }
+  .sic svg { width: 10px; height: 10px; stroke: #E8927A; fill: none; stroke-width: 2; }
+  .sic.vis { background: rgba(34,211,238,.1); border-color: rgba(34,211,238,.3); }
+  .sic.vis svg { stroke: #22d3ee; }
+  .stp b { display: block; font-size: 11.5px; font-weight: 500; color: #D8D2CC; line-height: 1.4; }
+  .stp i { display: block; font-style: normal; font-size: 9.5px; color: rgba(245,240,235,.4); margin-top: 1px; }
+  .dlive { display: flex; align-items: center; gap: 7px; padding: 6px 0 2px;
+    font-size: 10.5px; font-style: italic; color: rgba(245,240,235,.45); }
+  .dlive.off { display: none; }
+  .dlive .dd { display: flex; gap: 3px; }
+  .dlive .dd i { width: 4px; height: 4px; border-radius: 50%; background: #E8927A; animation: tp 1.4s ease-in-out infinite; }
+  .dlive .dd i:nth-child(2) { animation-delay: .2s; } .dlive .dd i:nth-child(3) { animation-delay: .4s; }
+  @keyframes tp { 0%,100% { opacity: .3; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+  .abub { align-self: flex-start; max-width: 92%; background: #1A1715; border: 1px solid rgba(255,255,255,.07);
+    border-radius: 12px 12px 12px 4px; padding: 9px 12px; font-size: 12.5px; line-height: 1.55; color: #F5F0EB;
+    opacity: 0; transform: translateY(8px); transition: opacity .35s, transform .35s; }
+  .abub b { color: #E8927A; }
+  .dspin { flex: 0 0 auto; margin: 0 12px 12px; display: flex; align-items: center; gap: 8px;
+    background: #191512; border: 1px solid rgba(255,255,255,.09); border-radius: 12px; padding: 10px 13px;
+    font-size: 12px; transition: border-color .3s, box-shadow .3s; }
+  .dspin.focus { border-color: rgba(217,119,87,.55); box-shadow: 0 0 0 3px rgba(217,119,87,.15); }
+  .dspin .ph { color: rgba(245,240,235,.35); }
+  .dspin .ph.off { display: none; }
+  .spcaret { display: none; width: 2px; height: 14px; background: #D97757; animation: blink 1s steps(2) infinite; }
+  .dspin.focus .spcaret { display: inline-block; }
+  .spsend { margin-left: auto; width: 26px; height: 26px; border-radius: 7px; background: #D97757;
+    display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+  .spsend svg { width: 12px; height: 12px; stroke: #fff; fill: none; stroke-width: 2.2; }
+
+  .dcursor { position: absolute; left: 980px; top: 640px; z-index: 8; pointer-events: none;
+    transition: left .65s cubic-bezier(.3,.8,.3,1), top .65s cubic-bezier(.3,.8,.3,1);
+    filter: drop-shadow(0 2px 5px rgba(0,0,0,.45)); }
+  .dcursor svg { width: 22px; height: 22px; }
+  .dcursor.click { animation: cclick .28s ease; }
+  @keyframes cclick { 40% { transform: scale(.82); } 100% { transform: scale(1); } }
+  .dripple { position: absolute; width: 14px; height: 14px; border-radius: 50%; z-index: 7; pointer-events: none;
+    border: 2.5px solid #D97757; opacity: 0; transform: translate(-50%,-50%) scale(.6); }
+  .dripple.go { animation: rip .55s ease-out; }
+  @keyframes rip { 0% { opacity: .9; transform: translate(-50%,-50%) scale(.6); } 100% { opacity: 0; transform: translate(-50%,-50%) scale(3.2); } }
+
+  .doutro { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 4px; pointer-events: none;
+    opacity: 0; transition: opacity .6s ease; }
+  .doutro.show { opacity: 1; }
+  .doutro .o1, .doutro .o2 { font-family: 'Fraunces', serif; font-weight: 700; font-size: 62px; letter-spacing: -1.8px; }
+  .doutro .o1 em { font-style: normal; color: var(--accent-2); }
+  .doutro .o3 { margin-top: 18px; font-family: 'JetBrains Mono', monospace; font-size: 13px;
+    letter-spacing: 3px; text-transform: uppercase; color: rgba(245,240,235,.55); }
+
+  .dbar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; z-index: 11;
+    background: linear-gradient(90deg, #D97757, #EBA088); }
+
+  /* ── Command marquee ── */
+  .cmdmarquee { position: relative; overflow: hidden; padding: 30px 0 8px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+            mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+  .cmdtrack { display: flex; gap: 12px; width: max-content; animation: cmdscroll 34s linear infinite; }
+  @keyframes cmdscroll { to { transform: translateX(-50%); } }
+  .cmdchip {
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px;
+    font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: rgba(245,240,235,.7);
+    background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 999px; padding: 8px 16px; white-space: nowrap;
+  }
+  .cmdchip b { color: var(--accent-2); font-weight: 400; }
+
+  /* ── Sections (short + sharp) ── */
+  .sec { max-width: 1120px; margin: 0 auto; padding: 64px 20px 8px; }
+  .sec-eyebrow { display: block; text-align: center; font-family: 'JetBrains Mono', monospace;
+    font-size: 11.5px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent-2); }
+  .sec-h { text-align: center; font-family: 'Fraunces', serif; font-weight: 700;
+    font-size: clamp(28px, 4.4vw, 44px); letter-spacing: -1.2px; margin: 12px auto 0; max-width: 720px; line-height: 1.1; }
+  .sec-p { text-align: center; color: rgba(245,240,235,.55); font-size: 15.5px; line-height: 1.6;
+    max-width: 560px; margin: 12px auto 0; }
+
+  /* Scenario cards */
+  .scen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 34px; }
+  .scen {
+    position: relative; overflow: hidden;
+    background: rgba(255,255,255,.028); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 16px; padding: 20px 20px 18px; text-align: left;
+    transition: transform .3s ease, border-color .3s ease, background .3s ease;
+  }
+  .scen:hover { transform: translateY(-4px); border-color: rgba(217,119,87,.4); background: rgba(217,119,87,.05); }
+  .scen-ico { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+    background: rgba(217,119,87,.12); border: 1px solid rgba(217,119,87,.3); margin-bottom: 14px; }
+  .scen-ico svg { width: 18px; height: 18px; stroke: var(--accent-2); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .scen-cmd { font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #F5F0EB; line-height: 1.5; }
+  .scen-cmd::before { content: "▸ "; color: var(--accent-2); }
+  .scen-what { margin-top: 9px; font-size: 13px; line-height: 1.55; color: rgba(245,240,235,.5); }
+  .scen-what b { color: rgba(245,240,235,.8); font-weight: 600; }
+
+  /* Capability strip */
+  .cap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 30px; }
+  .capi {
+    display: flex; flex-direction: column; align-items: center; gap: 9px; text-align: center;
+    padding: 18px 10px 16px; border-radius: 14px;
+    background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.07);
+    transition: transform .3s ease, border-color .3s ease;
+  }
+  .capi:hover { transform: translateY(-3px); border-color: rgba(217,119,87,.35); }
+  .capi svg { width: 20px; height: 20px; stroke: var(--accent-2); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .capi b { font-size: 13px; font-weight: 600; color: #F5F0EB; }
+  .capi span { font-size: 11.5px; line-height: 1.45; color: rgba(245,240,235,.45); }
+
+  /* Trust band */
+  .trust { max-width: 1120px; margin: 64px auto 0; padding: 0 20px; }
+  .trust-in {
+    border: 1px solid rgba(217,119,87,.22); border-radius: 18px;
+    background: linear-gradient(140deg, rgba(217,119,87,.09), rgba(217,119,87,.02));
+    padding: 30px 26px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px;
+  }
+  .trust-txt b { display: block; font-family: 'Fraunces', serif; font-size: 22px; letter-spacing: -.5px; }
+  .trust-txt span { display: block; margin-top: 5px; color: rgba(245,240,235,.55); font-size: 13.5px; line-height: 1.5; }
+  .prov-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .prov-pill { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: rgba(245,240,235,.75);
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.03);
+    border-radius: 999px; padding: 6px 14px; }
+
+  /* ── Mobile ── */
+  @media (max-width: 720px) {
+    .hero2 { padding: 34px 14px 0; }
+    .h2-title { letter-spacing: -1px; }
+    .demo-wrap { padding: 22px 8px 0; }
+    .demo-shell { border-radius: 12px; }
+    .sec { padding: 46px 16px 4px; }
+    .trust { margin-top: 46px; }
+    .trust-in { padding: 22px 18px; }
+    .cmdmarquee { padding-top: 22px; }
+    .hero2 .hero-cta { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+    .hero2 .hero-cta .btn { justify-content: center; }
+  }
+  </style>
 </head>
 <body>
 
@@ -31,156 +387,249 @@
     </div>
   </div>
 
-  <!-- ───────────────────── Looping promo animation (top) ───────────────────── -->
-  <section class="promo-hero">
-    <div class="promo-stage">
-      <div id="stage" aria-label="WebAgent Labs animated promo">
-        <div class="blob a"></div>
-        <div class="blob b"></div>
+  <!-- ───────────────────── Hero: headline + THE DEMO ───────────────────── -->
+  <header class="hero2" id="top">
+    <div class="aurora one"></div><div class="aurora two"></div>
+    <div class="h2-eyebrow reveal in"><span class="pdot"></span>Agentic AI · lives in your browser</div>
+    <h1 class="h2-title reveal in" style="--d:.08s">Built for <span class="grad-word">action</span>,<br>not just browsing.</h1>
+    <p class="h2-sub reveal in" style="--d:.16s">Tell your browser what you want. It sees the page, reasons, and does the clicking, typing and navigating for you.</p>
+    <div class="hero-cta reveal in" style="--d:.24s">
+      <a class="btn btn-primary" href="https://chromewebstore.google.com/detail/webwright-built-for-actio/nlcbeaapcgechkhncblkbebdlchaoknf" target="_blank">
+        <svg viewBox="0 0 48 48" width="20" height="20" xmlns="http://www.w3.org/2000/svg" style="margin-right:2px">
+          <circle cx="24" cy="24" r="11" fill="#fff"/>
+          <path fill="#EA4335" d="M3.3 14.3 13.1 31.4A12 12 0 0 1 12 24a12 12 0 0 1 12-12h20.4A23.94 23.94 0 0 0 24 0a23.94 23.94 0 0 0-20.7 12z"/>
+          <path fill="#34A853" d="M3.3 14.3A24 24 0 0 0 0 24a24 24 0 0 0 24 24 24 24 0 0 0 8.9-1.7L20.6 27.4a12 12 0 0 1-7.5-3.3z"/>
+          <path fill="#FBBC04" d="M44.4 12H24a12 12 0 0 1 10.9 16.9L19.6 47.7A24 24 0 0 0 48 24a24 24 0 0 0-3.6-12z"/>
+          <circle cx="24" cy="24" r="7.5" fill="#1A73E8"/>
+        </svg>
+        Add to Chrome — it's free
+      </a>
+      <a class="btn btn-ghost" href="https://github.com/profoncode-debug/WebWright" target="_blank">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.66.5 12.02c0 5.09 3.29 9.4 7.86 10.93.58.1.79-.25.79-.55 0-.27-.01-1.18-.02-2.14-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.27-1.68-1.27-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.34.95.1-.74.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.71 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.04 11.04 0 015.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.24 2.75.12 3.04.74.81 1.18 1.84 1.18 3.1 0 4.44-2.69 5.42-5.26 5.7.41.36.78 1.05.78 2.12 0 1.53-.01 2.77-.01 3.14 0 .31.21.66.79.55 4.57-1.53 7.86-5.84 7.86-10.93C23.5 5.66 18.35.5 12 .5z"/></svg>
+        View on GitHub
+      </a>
+    </div>
+  </header>
 
-        <section class="scene" id="s1">
-          <div class="badge rise d1">
-            <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#fff" stroke-width="2"/><circle cx="12" cy="12" r="2.6" fill="#fff"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>
+  <!-- ───────────────────── The demo (top of page) ───────────────────── -->
+  <section class="demo-wrap">
+    <div class="demo-cap"><span class="cap-pill" id="cap"><span class="cp-dot"></span><span id="captext">Watch it work — live demo</span></span></div>
+    <div class="demo-shell" id="demoShell">
+      <div id="demo" aria-label="Animated demo of WebAgent Labs acting on a web page">
+
+        <div class="dbrowser" id="dbrowser">
+          <div class="dbt">
+            <span class="dtl"><i></i><i></i><i></i></span>
+            <span class="daddr"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>shopmart.example/audio</span>
           </div>
-          <div class="wordmark rise d2">WebAgent <b>Labs</b></div>
-          <div class="eyebrow rise d3">Agentic AI · in your browser</div>
-        </section>
+          <div class="dwin">
 
-        <section class="scene" id="s2">
-          <div class="kicker rise d1">This is <s>not a chat wrapper</s></div>
-          <h1 class="thesis rise d2">Built for <span class="glow">action</span>,<br>not just browsing.</h1>
-          <p class="sub rise d3">It sees the page, reasons about it, and takes real actions for you — clicks, types, navigates, fills forms, and more.</p>
-        </section>
+            <div class="dpage">
+              <div class="dph">
+                <span class="dplogo">Shop<b>Mart</b></span>
+                <span class="dsearch" id="dsearch">
+                  <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
+                  <span id="styped"></span><i class="dcaret"></i>
+                  <span class="ph" id="sph">Search products…</span>
+                  <span class="som c3" id="somS" style="inset:-4px"><b>5</b></span>
+                </span>
+                <span class="dcart"><svg viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6"/></svg><b class="dbadge" id="dbadge">0</b></span>
+              </div>
+              <div class="dgrid">
+                <div class="dcard" id="dc1">
+                  <div class="dimg i1"></div>
+                  <div class="dname">AeroBeats Pro</div>
+                  <div class="dprice">$49 · <span class="dstar">★ 4.8</span> (2,314)</div>
+                  <button class="dadd" id="dadd1">Add to cart</button>
+                  <span class="som c2" id="som1"><b>1</b></span>
+                </div>
+                <div class="dcard">
+                  <div class="dimg i2"></div>
+                  <div class="dname">NoiseGo Mini</div>
+                  <div class="dprice">$39 · <span class="dstar">★ 4.2</span> (861)</div>
+                  <button class="dadd">Add to cart</button>
+                  <span class="som c2" id="som2"><b>2</b></span>
+                </div>
+                <div class="dcard">
+                  <div class="dimg i3"></div>
+                  <div class="dname">BassLine X</div>
+                  <div class="dprice">$47 · <span class="dstar">★ 4.5</span> (1,102)</div>
+                  <button class="dadd">Add to cart</button>
+                  <span class="som c2" id="som3"><b>3</b></span>
+                </div>
+                <div class="dcard">
+                  <div class="dimg i4"></div>
+                  <div class="dname">EchoPods</div>
+                  <div class="dprice">$59 · <span class="dstar">★ 4.7</span> (1,987)</div>
+                  <button class="dadd">Add to cart</button>
+                  <span class="som c2" id="som4"><b>4</b></span>
+                </div>
+              </div>
+              <div class="dscan" id="dscan"></div>
 
-        <section class="scene" id="s3">
-          <div class="loopwrap">
-            <div class="looptag rise d1">
-              <span id="lp1">Perceive</span><i>→</i><span id="lp2">Reason</span><i>→</i><span id="lp3">Act</span>
+              <div class="fball pulse" id="fball"><svg viewBox="0 0 24 24"><path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7L12 2z"/></svg></div>
+              <div class="fmenu" id="fmenu">
+                <div class="fitem" id="fitem1"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Summarize this page</div>
+                <div class="fitem"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 01-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1121 11.5z"/></svg>Ask about this page</div>
+                <div class="fitem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18"/></svg>Translate this page</div>
+              </div>
+              <div class="fcard" id="fcard">
+                <div class="fchead"><i></i>Summary</div>
+                <div class="fcbody" id="fcbody"></div>
+              </div>
             </div>
-            <div class="console rise d2">
-              <div class="console-top">
-                <span class="dot3"><i></i><i></i><i></i></span>
-                <span class="ctitle">WebAgent Labs · Agent</span>
-                <span class="cstatus" id="cstatus">Agent completed</span>
+
+            <div class="dpanel">
+              <div class="dsph"><span class="dspmark"><svg viewBox="0 0 24 24"><path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7L12 2z"/></svg></span>WebAgent Labs</div>
+              <div class="dstream">
+                <div class="ubub" id="ubub"><span id="utext"></span></div>
+                <div class="ubadge" id="ubadge"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>AGENT</div>
+                <div class="albub" id="albub">
+                  <div class="alhead">
+                    <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    <span class="hw">Working on it</span><span class="hd">Done</span>
+                    <span class="almeta" id="almeta"></span>
+                  </div>
+                  <div class="alsteps">
+                    <div class="stp" id="st1">
+                      <span class="sic"><svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
+                      <div><b>Typed “wireless headphones”</b><i>into the search box</i></div>
+                    </div>
+                    <div class="stp" id="st2">
+                      <span class="sic vis"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span>
+                      <div><b>Taking a closer look at the screen</b><i>marking every clickable element</i></div>
+                    </div>
+                    <div class="stp" id="st3">
+                      <span class="sic"><svg viewBox="0 0 24 24"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg></span>
+                      <div><b>Clicked “AeroBeats Pro”</b><i>best rated under $50 · found visually</i></div>
+                    </div>
+                    <div class="stp" id="st4">
+                      <span class="sic"><svg viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6"/></svg></span>
+                      <div><b>Clicked “Add to cart”</b><i>hit “Added ✓”</i></div>
+                    </div>
+                    <div class="dlive" id="dlive"><span class="dd"><i></i><i></i><i></i></span><span id="livetxt">Reading the page…</span></div>
+                  </div>
+                </div>
+                <div class="abub" id="abub">Done! Added <b>AeroBeats Pro ($49)</b> to your cart — it's the best-rated pair under $50.</div>
               </div>
-              <div class="cmdline">
-                <span class="prompt">▸</span><span class="typed" id="typed"></span><span class="caret" id="caret"></span>
-              </div>
-              <div class="log" id="log">
-                <div class="logrow"><span class="mark"></span><span class="txt">Opening youtube.com</span></div>
-                <div class="logrow"><span class="mark"></span><span class="txt">Searching "lofi hip hop radio"</span></div>
-                <div class="logrow"><span class="mark"></span><span class="txt">Clicking the live stream</span></div>
-                <div class="logrow"><span class="mark"></span><span class="txt">Pressing play</span></div>
-                <div class="result" id="result"><span class="spark">✦</span>&nbsp;Done — your lofi stream is now playing.</div>
+              <div class="dspin" id="dspin">
+                <span id="sptyped"></span><i class="spcaret"></i>
+                <span class="ph" id="spph">Ask anything or tell me what to do…</span>
+                <span class="spsend"><svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
               </div>
             </div>
-          </div>
-        </section>
 
-        <section class="scene" id="s4">
-          <h2 class="sec-title rise d1">A real agent loop. Not autocomplete.</h2>
-          <div class="grid">
-            <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h4>Agent Mode</h4><p>Give a goal in plain English — it executes multi-step tasks autonomously.</p></div>
-            <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/></svg></div><h4>Vision Escalation</h4><p>When the DOM isn't enough, it switches to seeing the page — 4 tiers deep.</p></div>
-            <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="M21 21l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div><h4>In-Page Assistant</h4><p>A floating button on every page — summarize, ask, translate, or OCR in one click.</p></div>
-            <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div><h4>Voice Mode</h4><p>Talk to your browser hands-free — it transcribes, acts, and speaks back.</p></div>
-            <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="14" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 20h8M12 18v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div><h4>8 LLM Providers</h4><p>Claude, GPT, Gemini, Grok, DeepSeek, Ollama — or fully self-hosted.</p></div>
           </div>
-        </section>
+        </div>
 
-        <section class="scene" id="s5">
-          <div class="prov-title rise d1">Bring your own model</div>
-          <div class="pills rise d2">
-            <span class="pill">Claude</span><span class="pill">GPT</span><span class="pill">Gemini</span>
-            <span class="pill">Grok</span><span class="pill">DeepSeek</span><span class="pill">Ollama</span>
-          </div>
-          <div class="compat rise d3">Works on <b>Chrome · Edge · Brave · Opera · Vivaldi · Arc</b></div>
-          <div class="privacy rise d4">No servers · No telemetry · Just a browser extension</div>
-        </section>
+        <div class="doutro" id="doutro">
+          <div class="o1">Built for <em>action</em>,</div>
+          <div class="o2">not just browsing.</div>
+          <div class="o3">WebAgent Labs — free · open source</div>
+        </div>
 
-        <section class="scene" id="s6">
-          <h1 class="cta-line rise d1">Stop browsing.<br><span class="b">Start commanding.</span></h1>
-          <div class="cta-foot rise d3">
-            <span class="badge-sm"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#fff" stroke-width="2"/><circle cx="12" cy="12" r="2.6" fill="#fff"/></svg></span>
-            <b>WebAgent Labs</b><span>·&nbsp; github.com/profoncode-debug/WebWright</span>
-          </div>
-        </section>
+        <div class="dcursor" id="dcursor">
+          <svg viewBox="0 0 24 24"><path d="M4 2l14.5 12.6-6.8 1 3.9 6.9-3 1.6-3.8-7-4.8 4.6z" fill="#fff" stroke="#241E19" stroke-width="1.4"/></svg>
+        </div>
+        <div class="dripple" id="dripple"></div>
+        <div class="dbar" id="dbar"></div>
+      </div>
+    </div>
+    <div class="hero-badges reveal" id="heroBadges">
+      <span class="hero-badge">Chrome · Edge · Brave · Opera · Arc</span>
+      <span class="hero-badge">8 LLM providers</span>
+      <span class="hero-badge">Hands-free voice</span>
+      <span class="hero-badge">Free with Ollama</span>
+    </div>
+  </section>
 
-        <div id="bar"></div>
+  <!-- ───────────────────── Example commands marquee ───────────────────── -->
+  <div class="cmdmarquee" aria-hidden="true">
+    <div class="cmdtrack" id="cmdtrack">
+      <span class="cmdchip"><b>▸</b> Summarize this page</span>
+      <span class="cmdchip"><b>▸</b> Add the best one to my cart</span>
+      <span class="cmdchip"><b>▸</b> Reply to this email politely</span>
+      <span class="cmdchip"><b>▸</b> Find flights to Goa next weekend</span>
+      <span class="cmdchip"><b>▸</b> Like this video and subscribe</span>
+      <span class="cmdchip"><b>▸</b> Compare these two laptops</span>
+      <span class="cmdchip"><b>▸</b> Fill this form with my details</span>
+      <span class="cmdchip"><b>▸</b> Check my unread emails</span>
+      <span class="cmdchip"><b>▸</b> Open the PDF and explain it</span>
+    </div>
+  </div>
+
+  <!-- ───────────────────── Real use scenarios ───────────────────── -->
+  <section class="sec">
+    <span class="sec-eyebrow reveal">Real scenarios</span>
+    <h2 class="sec-h reveal" style="--d:.08s">Things people actually ask it to do.</h2>
+    <p class="sec-p reveal" style="--d:.14s">One sentence in, a finished task out. These all run on the current tab — or a new one it opens and closes itself.</p>
+    <div class="scen-grid rgroup">
+      <div class="scen reveal">
+        <div class="scen-ico"><svg viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6"/></svg></div>
+        <div class="scen-cmd">Find the best headphones under $50 and add to cart</div>
+        <div class="scen-what">Searches, compares ratings, picks the winner, clicks <b>Add to cart</b> — then stops before any payment step.</div>
+      </div>
+      <div class="scen reveal">
+        <div class="scen-ico"><svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22 6 12 13 2 6"/></svg></div>
+        <div class="scen-cmd">Check my inbox and reply to Sarah politely</div>
+        <div class="scen-what">Opens your mail, reads the thread, drafts the reply in your tone, and clicks <b>Send</b> when you've okayed it.</div>
+      </div>
+      <div class="scen reveal">
+        <div class="scen-ico"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
+        <div class="scen-cmd">Open this PDF and explain the key points</div>
+        <div class="scen-what">PDFs have no clickable text — so it <b>reads them visually</b>, page by page, and answers in chat.</div>
+      </div>
+      <div class="scen reveal">
+        <div class="scen-ico"><svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>
+        <div class="scen-cmd">Play lofi beats on YouTube</div>
+        <div class="scen-what">Navigates, searches, skips the ads it can, and presses <b>play</b> — hands-free with Voice Mode.</div>
+      </div>
+      <div class="scen reveal">
+        <div class="scen-ico"><svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></div>
+        <div class="scen-cmd">Check the price on Amazon in a new tab, then close it</div>
+        <div class="scen-what">Opens a side tab, grabs what it needs, <b>closes it</b>, and comes back — your tabs stay tidy.</div>
+      </div>
+      <div class="scen reveal">
+        <div class="scen-ico"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 01-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1121 11.5z"/></svg></div>
+        <div class="scen-cmd">What's this page about?</div>
+        <div class="scen-what">The floating button summarizes, translates, or answers questions on <b>any page</b> — one click, no tab switching.</div>
       </div>
     </div>
   </section>
 
-  <!-- ───────────────────── Slim hero / install ───────────────────── -->
-  <header id="top" class="hero slim">
-    <div class="wrap hero-content">
-      <p class="hero-tagline">An autonomous AI agent in your browser sidebar — it sees the page, reasons about it, and takes real actions for you.</p>
-      <p class="hero-sub">Tell it what you want. Watch it work.</p>
-      <div class="hero-cta">
-        <a class="btn btn-primary" href="https://chromewebstore.google.com/detail/webwright-built-for-actio/nlcbeaapcgechkhncblkbebdlchaoknf" target="_blank">
-          <svg viewBox="0 0 48 48" width="20" height="20" xmlns="http://www.w3.org/2000/svg" style="margin-right:2px">
-            <circle cx="24" cy="24" r="11" fill="#fff"/>
-            <path fill="#EA4335" d="M3.3 14.3 13.1 31.4A12 12 0 0 1 12 24a12 12 0 0 1 12-12h20.4A23.94 23.94 0 0 0 24 0a23.94 23.94 0 0 0-20.7 12z"/>
-            <path fill="#34A853" d="M3.3 14.3A24 24 0 0 0 0 24a24 24 0 0 0 24 24 24 24 0 0 0 8.9-1.7L20.6 27.4a12 12 0 0 1-7.5-3.3z"/>
-            <path fill="#FBBC04" d="M44.4 12H24a12 12 0 0 1 10.9 16.9L19.6 47.7A24 24 0 0 0 48 24a24 24 0 0 0-3.6-12z"/>
-            <circle cx="24" cy="24" r="7.5" fill="#1A73E8"/>
-          </svg>
-          Add to Chrome — it's free
-        </a>
-        <a class="btn btn-ghost" href="https://github.com/profoncode-debug/WebWright" target="_blank">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.66.5 12.02c0 5.09 3.29 9.4 7.86 10.93.58.1.79-.25.79-.55 0-.27-.01-1.18-.02-2.14-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.27-1.68-1.27-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.34.95.1-.74.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.71 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.04 11.04 0 015.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.24 2.75.12 3.04.74.81 1.18 1.84 1.18 3.1 0 4.44-2.69 5.42-5.26 5.7.41.36.78 1.05.78 2.12 0 1.53-.01 2.77-.01 3.14 0 .31.21.66.79.55 4.57-1.53 7.86-5.84 7.86-10.93C23.5 5.66 18.35.5 12 .5z"/></svg>
-          View on GitHub
-        </a>
-      </div>
-      <div class="hero-badges">
-        <span class="hero-badge">Chrome · Edge · Brave · Opera · Arc</span>
-        <span class="hero-badge">8 LLM providers</span>
-        <span class="hero-badge">Hands-free voice</span>
-        <span class="hero-badge">Free with Ollama</span>
-      </div>
+  <!-- ───────────────────── Capabilities, briefly ───────────────────── -->
+  <section class="sec">
+    <span class="sec-eyebrow reveal">Under the hood</span>
+    <h2 class="sec-h reveal" style="--d:.08s">A real agent loop. Not autocomplete.</h2>
+    <div class="cap-grid rgroup">
+      <div class="capi reveal"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><b>Agent Mode</b><span>Multi-step tasks from one sentence</span></div>
+      <div class="capi reveal"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><b>Vision Fallback</b><span>When the page hides, it looks</span></div>
+      <div class="capi reveal"><svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2"/></svg><b>Voice Mode</b><span>Talk to it, it talks back</span></div>
+      <div class="capi reveal"><svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg><b>Site Playbooks</b><span>Learns each site's quirks</span></div>
+      <div class="capi reveal"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/></svg><b>8 Providers</b><span>Claude, GPT, Gemini… or local</span></div>
+      <div class="capi reveal"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z"/></svg><b>Hard Stops</b><span>Never touches payments or passwords</span></div>
     </div>
-  </header>
+  </section>
 
-  <!-- ───────────────────── Documentation hub ───────────────────── -->
-  <section class="hub">
-    <div class="wrap">
-      <span class="section-eyebrow">Explore</span>
-      <h2 class="section-title">Everything about WebAgent Labs.</h2>
-      <p class="section-lead">The deep stuff lives on focused pages — pick where to dive in.</p>
-      <div class="hub-grid">
-        <a class="hub-card" href="features.html">
-          <div class="hub-ico"><svg viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-          <h3>Features &amp; how it works</h3>
-          <p>Agent Mode, vision escalation, Voice Mode, in-page assistant, providers — and why it's not a chat wrapper.</p>
-          <div class="hub-arrow">Explore features →</div>
-        </a>
-        <a class="hub-card" href="manual.html">
-          <div class="hub-ico"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5h16M4 12h16M4 19h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
-          <h3>User Manual</h3>
-          <p>Install, pick a provider, run tasks, troubleshoot — the complete step-by-step guide.</p>
-          <div class="hub-arrow">Read the manual →</div>
-        </a>
-        <a class="hub-card" href="privacy-policy.html">
-          <div class="hub-ico"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div>
-          <h3>Privacy &amp; Permissions</h3>
-          <p>Local-first, no servers, no telemetry — plus a code-verified justification for every permission.</p>
-          <div class="hub-arrow">View policy →</div>
-        </a>
-        <a class="hub-card" href="https://github.com/profoncode-debug/WebWright" target="_blank">
-          <div class="hub-ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.66.5 12.02c0 5.09 3.29 9.4 7.86 10.93.58.1.79-.25.79-.55 0-.27-.01-1.18-.02-2.14-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.27-1.68-1.27-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.34.95.1-.74.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.71 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.04 11.04 0 015.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.24 2.75.12 3.04.74.81 1.18 1.84 1.18 3.1 0 4.44-2.69 5.42-5.26 5.7.41.36.78 1.05.78 2.12 0 1.53-.01 2.77-.01 3.14 0 .31.21.66.79.55 4.57-1.53 7.86-5.84 7.86-10.93C23.5 5.66 18.35.5 12 .5z"/></svg></div>
-          <h3>Source Code</h3>
-          <p>MIT-licensed, vanilla JS, no build step. Read every line on GitHub.</p>
-          <div class="hub-arrow">Open the repo →</div>
-        </a>
+  <!-- ───────────────────── Trust band ───────────────────── -->
+  <section class="trust">
+    <div class="trust-in reveal">
+      <div class="trust-txt">
+        <b>Your keys. Your machine. Nothing else.</b>
+        <span>No servers, no telemetry, no accounts. Open-source, under 1&nbsp;MB — run it fully local with Ollama.</span>
+      </div>
+      <div class="prov-pills">
+        <span class="prov-pill">Claude</span><span class="prov-pill">GPT</span><span class="prov-pill">Gemini</span>
+        <span class="prov-pill">Grok</span><span class="prov-pill">DeepSeek</span><span class="prov-pill">Ollama</span>
       </div>
     </div>
   </section>
 
   <!-- ───────────────────── Final CTA ───────────────────── -->
   <section class="final-cta">
-    <div class="wrap">
+    <div class="wrap reveal">
       <h2>Stop browsing.<br><span style="background: var(--hero-gradient); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;">Start commanding.</span></h2>
-      <p>Open-source, under 1 MB, runs on every Chromium browser. Bring your own API key, or run fully local with Ollama.</p>
+      <p>Runs on every Chromium browser. Bring your own API key, or go fully local.</p>
       <a class="btn btn-primary" href="https://chromewebstore.google.com/detail/webwright-built-for-actio/nlcbeaapcgechkhncblkbebdlchaoknf" target="_blank">
         <svg viewBox="0 0 48 48" width="20" height="20" xmlns="http://www.w3.org/2000/svg" style="margin-right:2px">
           <circle cx="24" cy="24" r="11" fill="#fff"/>
@@ -198,6 +647,8 @@
   <footer>
     <div class="wrap">
       <div class="footer-links">
+        <a href="features.html">Features</a>
+        <a href="manual.html">User Manual</a>
         <a href="https://github.com/profoncode-debug/WebWright" target="_blank">GitHub</a>
         <a href="privacy-policy.html">Privacy Policy</a>
         <a href="mailto:profoncode@gmail.com">Contact</a>
@@ -208,70 +659,196 @@
     </div>
   </footer>
 
-  <!-- ───────────────────── Looping promo player ───────────────────── -->
+  <!-- ───────────────────── Demo player + scroll reveals ───────────────────── -->
   <script>
   (function () {
-    var stage = document.getElementById('stage');
-    if (!stage) return;
-    var stageWrap = stage.parentElement; // .promo-stage
-    function fit() { stage.style.transform = 'scale(' + (stageWrap.clientWidth / 1280) + ')'; }
+    var demo = document.getElementById('demo');
+    var shell = document.getElementById('demoShell');
+    if (!demo || !shell) return;
+
+    /* Duplicate the marquee chips once for a seamless loop */
+    var track = document.getElementById('cmdtrack');
+    if (track) track.innerHTML += track.innerHTML;
+
+    /* ── Scroll-reveal: stagger children inside .rgroup grids ── */
+    document.querySelectorAll('.rgroup').forEach(function (g) {
+      var kids = g.querySelectorAll('.reveal');
+      kids.forEach(function (el, i) { el.style.setProperty('--d', (i * 0.09).toFixed(2) + 's'); });
+    });
+    if ('IntersectionObserver' in window) {
+      var ro = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (e.isIntersecting) { e.target.classList.add('in'); ro.unobserve(e.target); }
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' });
+      document.querySelectorAll('.reveal:not(.in)').forEach(function (el) { ro.observe(el); });
+    } else {
+      document.querySelectorAll('.reveal').forEach(function (el) { el.classList.add('in'); });
+    }
+
+    function fit() { demo.style.transform = 'scale(' + (shell.clientWidth / 1280) + ')'; }
     window.addEventListener('resize', fit); fit();
-    // Re-fit once fonts load (metrics can shift the scaled box).
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
 
     var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var scenes = ['s1','s2','s3','s4','s5','s6'].map(function (id) { return document.getElementById(id); });
-    var TOTAL = 33500, LOOP_AT = 34200;
+    var K = reduce ? 0.55 : 1;
     var timers = [];
-    function at(ms, fn) { timers.push(setTimeout(fn, reduce ? ms * 0.5 : ms)); }
+    function at(ms, fn) { timers.push(setTimeout(fn, ms * K)); }
     function clearAll() { timers.forEach(clearTimeout); timers = []; }
-    function show(i) { scenes.forEach(function (s, k) { s.classList.toggle('is-active', k === i); }); }
+    function $(id) { return document.getElementById(id); }
 
-    var CMD = 'Open YouTube and play lofi music';
-    function typeCmd() {
-      var el = document.getElementById('typed'); el.textContent = '';
-      var i = 0, speed = reduce ? 10 : 55;
-      (function step() { if (i <= CMD.length) { el.textContent = CMD.slice(0, i); i++; timers.push(setTimeout(step, speed)); } })();
+    var cursor = $('dcursor'), ripple = $('dripple');
+    function posOf(el, dx, dy) {
+      var s = demo.getBoundingClientRect();
+      var r = el.getBoundingClientRect();
+      var k = s.width / 1280;
+      return { x: (r.left - s.left + r.width / 2) / k + (dx || 0), y: (r.top - s.top + r.height / 2) / k + (dy || 0) };
+    }
+    function moveTo(el, dx, dy) {
+      var p = posOf(el, dx, dy);
+      cursor.style.left = p.x + 'px';
+      cursor.style.top = p.y + 'px';
+    }
+    function clickAt(el, dx, dy) {
+      var p = posOf(el, dx, dy);
+      cursor.classList.remove('click'); void cursor.offsetWidth; cursor.classList.add('click');
+      ripple.style.left = p.x + 'px'; ripple.style.top = p.y + 'px';
+      ripple.classList.remove('go'); void ripple.offsetWidth; ripple.classList.add('go');
+    }
+    function typeInto(id, text, speed, phId) {
+      var el = $(id); el.textContent = '';
+      if (phId) $(phId).classList.add('off');
+      var i = 0, sp = reduce ? 8 : speed;
+      (function step() {
+        if (i <= text.length) { el.textContent = text.slice(0, i); i++; timers.push(setTimeout(step, sp)); }
+      })();
+    }
+    function setCap(text) {
+      var pill = $('cap');
+      pill.classList.add('swap');
+      timers.push(setTimeout(function () { $('captext').textContent = text; pill.classList.remove('swap'); }, 380 * K));
     }
 
-    function runLog() {
-      var rows = [].slice.call(document.querySelectorAll('#s3 .logrow'));
-      var base = reduce ? 1200 : 2900;
-      rows.forEach(function (r, k) {
-        var t = base + k * (reduce ? 260 : 760);
-        at(t, function () {
-          r.classList.add('in', 'run');
-          document.getElementById('lp1').classList.add('on');
-          timers.push(setTimeout(function () { document.getElementById('lp2').classList.add('on'); }, 200));
-          timers.push(setTimeout(function () { document.getElementById('lp3').classList.add('on'); }, 400));
-        });
-        at(t + (reduce ? 180 : 560), function () { r.classList.remove('run'); r.classList.add('done'); });
-      });
-      var end = base + rows.length * (reduce ? 260 : 760);
-      at(end + 200, function () { document.getElementById('result').classList.add('in'); document.getElementById('cstatus').classList.add('show'); });
+    var GOAL = 'Find the best wireless headphones under $50 and add to my cart';
+    var SUMMARY = "<b>ShopMart Audio</b> lists 4 wireless headphones from <b>$39–$59</b>. Highest rated: <b>AeroBeats Pro</b> (★ 4.8, $49) with 2,314 reviews. Free shipping on orders over $35.";
+
+    function streamSummary() {
+      var body = $('fcbody');
+      body.innerHTML = '';
+      var tmp = document.createElement('div'); tmp.innerHTML = SUMMARY;
+      var full = tmp.textContent, i = 0, sp = reduce ? 4 : 16;
+      (function step() {
+        if (i <= full.length) {
+          body.textContent = full.slice(0, i);
+          var c = document.createElement('i'); c.className = 'fcur'; body.appendChild(c);
+          i += 2; timers.push(setTimeout(step, sp));
+        } else { body.innerHTML = SUMMARY; }
+      })();
     }
+
+    function reset() {
+      ['fmenu','fcard'].forEach(function (id) { $(id).classList.remove('show'); });
+      $('fitem1').classList.remove('hot');
+      $('fball').classList.add('pulse');
+      $('fcbody').innerHTML = '';
+      $('dsearch').classList.remove('focus'); $('styped').textContent = ''; $('sph').classList.remove('off');
+      $('dbadge').textContent = '0'; $('dbadge').classList.remove('bump');
+      $('dadd1').textContent = 'Add to cart'; $('dadd1').classList.remove('added');
+      $('dc1').classList.remove('hot');
+      $('dscan').classList.remove('run');
+      ['som1','som2','som3','som4','somS'].forEach(function (id) { $(id).classList.remove('show'); });
+      $('dspin').classList.remove('focus'); $('sptyped').textContent = ''; $('spph').classList.remove('off');
+      ['ubub','albub','abub'].forEach(function (id) { $(id).classList.remove('in'); });
+      $('ubadge').classList.remove('in');
+      $('albub').classList.remove('done');
+      ['st1','st2','st3','st4'].forEach(function (id) { $(id).classList.remove('in'); });
+      $('dlive').classList.remove('off'); $('livetxt').textContent = 'Reading the page…';
+      $('almeta').textContent = '';
+      $('utext').textContent = '';
+      $('dbrowser').classList.remove('dim');
+      $('doutro').classList.remove('show');
+      cursor.style.left = '980px'; cursor.style.top = '640px';
+    }
+
+    var TOTAL = 23400;
 
     function play() {
       clearAll();
-      document.querySelectorAll('#s3 .logrow').forEach(function (r) { r.classList.remove('in', 'run', 'done'); });
-      document.getElementById('result').classList.remove('in');
-      document.getElementById('cstatus').classList.remove('show');
-      ['lp1','lp2','lp3'].forEach(function (id) { document.getElementById(id).classList.remove('on'); });
-      document.getElementById('typed').textContent = '';
+      reset();
 
-      var bar = document.getElementById('bar'); bar.style.transition = 'none'; bar.style.width = '0';
-      requestAnimationFrame(function () { bar.style.transition = 'width ' + ((reduce ? TOTAL * 0.5 : TOTAL) / 1000) + 's linear'; bar.style.width = '100%'; });
+      var bar = $('dbar');
+      bar.style.transition = 'none'; bar.style.width = '0';
+      requestAnimationFrame(function () {
+        bar.style.transition = 'width ' + (TOTAL * K / 1000) + 's linear';
+        bar.style.width = '100%';
+      });
 
-      at(200,  function () { show(0); });
-      at(3300, function () { show(1); });
-      at(7600, function () { show(2); typeCmd(); runLog(); });
-      at(16800,function () { show(3); });
-      at(23200,function () { show(4); });
-      at(27600,function () { show(5); });
-      at(LOOP_AT, play);   // ← keeps looping forever
+      at(300,  function () { setCap('The in-page assistant — on every site'); });
+      at(700,  function () { moveTo($('fball')); });
+      at(1500, function () { $('fball').classList.remove('pulse'); $('fmenu').classList.add('show'); });
+      at(2100, function () { moveTo($('fitem1')); $('fitem1').classList.add('hot'); });
+      at(2800, function () { clickAt($('fitem1')); });
+      at(3050, function () { $('fmenu').classList.remove('show'); $('fcard').classList.add('show'); streamSummary(); });
+      at(6600, function () { $('fcard').classList.remove('show'); });
+
+      at(7000, function () { setCap('Agent mode — tell it, then watch it act'); });
+      at(7300, function () { $('dspin').classList.add('focus'); typeInto('sptyped', GOAL, 34, 'spph'); });
+      at(9900, function () {
+        $('dspin').classList.remove('focus');
+        $('sptyped').textContent = ''; $('spph').classList.remove('off');
+        $('utext').textContent = GOAL;
+        $('ubub').classList.add('in');
+      });
+      at(10300, function () { $('ubadge').classList.add('in'); });
+      at(10700, function () { $('albub').classList.add('in'); $('almeta').textContent = 'Step 1/4'; });
+      at(11400, function () { $('livetxt').textContent = 'Deciding the next move…'; });
+
+      at(12100, function () {
+        $('st1').classList.add('in'); $('livetxt').textContent = 'Doing it…';
+        moveTo($('dsearch'), -60, 0);
+      });
+      at(12800, function () { clickAt($('dsearch'), -60, 0); $('dsearch').classList.add('focus'); typeInto('styped', 'wireless headphones', 42, 'sph'); });
+
+      at(14400, function () { $('almeta').textContent = 'Step 2/4'; $('st2').classList.add('in'); $('dsearch').classList.remove('focus'); });
+      at(14700, function () { $('dscan').classList.add('run'); });
+      at(15200, function () {
+        ['som1','som2','som3','som4','somS'].forEach(function (id, k) {
+          timers.push(setTimeout(function () { $(id).classList.add('show'); }, k * 110 * K));
+        });
+      });
+      at(16600, function () { ['som1','som2','som3','som4','somS'].forEach(function (id) { $(id).classList.remove('show'); }); });
+
+      at(16900, function () { $('almeta').textContent = 'Step 3/4'; $('st3').classList.add('in'); moveTo($('dc1'), 0, -20); });
+      at(17700, function () { clickAt($('dc1'), 0, -20); $('dc1').classList.add('hot'); });
+
+      at(18600, function () { $('almeta').textContent = 'Step 4/4'; $('st4').classList.add('in'); moveTo($('dadd1')); });
+      at(19400, function () {
+        clickAt($('dadd1'));
+        $('dadd1').textContent = 'Added ✓'; $('dadd1').classList.add('added');
+        $('dbadge').textContent = '1';
+        $('dbadge').classList.add('bump');
+        timers.push(setTimeout(function () { $('dbadge').classList.remove('bump'); }, 300 * K));
+      });
+
+      at(20200, function () {
+        $('dlive').classList.add('off');
+        $('albub').classList.add('done');
+        $('almeta').textContent = '4 steps · 0:11';
+        $('abub').classList.add('in');
+      });
+
+      at(21400, function () { setCap('Free · open source · your own AI keys'); $('dbrowser').classList.add('dim'); $('doutro').classList.add('show'); });
+      at(TOTAL, play);
     }
 
-    play();
+    var started = false;
+    function start() { if (!started) { started = true; play(); } }
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) {
+        if (entries[0].isIntersecting) start();
+      }, { threshold: 0.25 }).observe(shell);
+      setTimeout(start, 2500);
+    } else { start(); }
   })();
   </script>
 

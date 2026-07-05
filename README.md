@@ -1,25 +1,25 @@
 <div align="center">
 
-# WebAgent Labs
+![WebAgent Labs — Built for action, not just browsing](assets/hero.svg)
 
-### Built for action, not just browsing.
+[![Add to Chrome](https://img.shields.io/badge/Add%20to%20Chrome-D97757?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/webwright-built-for-actio/nlcbeaapcgechkhncblkbebdlchaoknf)
+[![Landing page](https://img.shields.io/badge/Landing%20page-profoncode--debug.github.io-2A2420?style=for-the-badge)](https://profoncode-debug.github.io/WebWright/)
 
-> ## **This is NOT a chat wrapper.**
-> WebAgent Labs is a **real agentic AI** that lives in your browser sidebar.
-> It **perceives** the page (DOM + vision), **reasons** about it with an LLM,
-> and **takes real actions on your behalf** — clicks, types, navigates, fills
-> forms, books, buys. You can even talk to it **hands-free**.
+[![License: MIT](https://img.shields.io/badge/License-MIT-E8B44F)](LICENSE)
+![Manifest V3](https://img.shields.io/badge/Manifest-V3-1570EF)
+![Local first](https://img.shields.io/badge/Local--first-no%20servers%20·%20no%20telemetry-1E8E5A)
+![Vanilla JS](https://img.shields.io/badge/Vanilla%20JS-no%20build%20step-D97757)
 
-**Tell it what you want. Watch it work.**
+**This is NOT a chat wrapper.** It **perceives** the page (DOM + vision), **reasons** with an LLM,
+and **takes real actions on your behalf** — clicks, types, navigates, fills forms. Even hands-free, by voice.
 
 [Install](#installation) · [Features](#features) · [Architecture](#technical-architecture) · [Providers](#supported-providers) · [Privacy](#privacy--liability)
 
-[![Add to Chrome](https://img.shields.io/badge/Add%20to%20Chrome-D97757?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/webwright-built-for-actio/nlcbeaapcgechkhncblkbebdlchaoknf)
-[![Landing page](https://img.shields.io/badge/Landing%20page-profoncode--debug.github.io-D97757)](https://profoncode-debug.github.io/WebWright/)
-
 <br>
 
-![WebAgent Labs agent in action — autonomous YouTube task completion with live action log](screenshots/webwright_poster%20(1).png)
+![The agent completing a real shopping task — typed goal, live step log, done](assets/demo.svg)
+
+<sub>Not a screen recording — a live animation, and exactly what the side panel looks like while it works.</sub>
 
 </div>
 
@@ -69,6 +69,19 @@ That is an agent loop. Not an autocomplete prompt.
 
 ---
 
+## Things people actually ask it to do
+
+| You say | It does |
+|---------|---------|
+| `▸ Find the best headphones under $50 and add to cart` | Searches, compares ratings, picks the winner, clicks **Add to cart** — stops before any payment step |
+| `▸ Check my inbox and reply to Sarah politely` | Opens mail, reads the thread, drafts the reply in your tone |
+| `▸ Open this PDF and explain the key points` | PDFs have no scriptable DOM — it **reads them visually**, page by page |
+| `▸ Play lofi beats on YouTube` | Navigates, searches, presses play — hands-free with Voice Mode |
+| `▸ Check the price on Amazon in a new tab, then close it` | Opens a side tab, grabs what it needs, **closes it**, comes back |
+| `▸ What's this page about?` | The floating button summarizes, translates or answers — on **any page** |
+
+---
+
 ## Features
 
 ### 🎙️ Voice Mode (NEW) — Hands-free browsing companion
@@ -93,8 +106,7 @@ Give a goal, the agent runs the loop until done. It will:
 - Handle complex multi-step flows (login, search, checkout, booking)
 - Auto-escalate from DOM analysis to visual understanding when stuck
 - Batch low-risk sequential actions into a single response for faster execution
-
-![Agent Mode — WebAgent Labs autonomously opening YouTube, searching, and reporting results](screenshots/webwright_poster%20(1).png)
+- Work across tabs — open one for a side-check, switch between them, close them when done
 
 ### One smart input — no mode buttons
 There's a single input and a single **Send** button. WebAgent Labs classifies each message and routes it for you:
@@ -120,8 +132,6 @@ Two modes per message via the pill above the input:
 
 Mode choice persists across sessions.
 
-![Chat Mode — explaining the Hilbert Hotel paradox while viewing a Veritasium video](screenshots/webbwright_chat.png)
-
 ### Vision Escalation — 4-tier intelligence (Agent Mode)
 
 | Tier | Method | Trigger |
@@ -137,9 +147,7 @@ Screenshots are annotated with color-coded numbered boxes (Set-of-Marks): red = 
 A floating button on every page. Hover for actions — **Summarize**, **Ask** (a mini Q&A about the page), **Translate** (pick a language), and **Extract text (OCR)** — each streaming the model's reply into a draggable card, right on the page.
 
 ### Smart Suggestions
-A pool of 30+ pre-built task suggestions. A few random chips rotate on each session for one-tap launches.
-
-![WebAgent Labs sidebar with task suggestions and the Settings panel showing the 8 LLM providers](screenshots/webwright_poster_config_workflows%20(2).png)
+A pool of 30+ pre-built task suggestions, plus context-aware chips keyed to the site you're on (YouTube, Amazon, GitHub, Gmail…). A few rotate on each session for one-tap launches.
 
 ---
 
@@ -376,6 +384,7 @@ agentic-browser-ext/
 │   ├── icon16.png
 │   ├── icon48.png
 │   └── icon128.png
+├── assets/                  # Animated README/landing SVGs (not bundled in CWS package)
 └── screenshots/             # Landing-page assets (not bundled in CWS package)
 ```
 

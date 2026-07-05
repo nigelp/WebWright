@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WebAgent Labs</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <!-- Fonts bundled locally (no remote requests, works offline) -->
+  <link rel="stylesheet" href="../lib/fonts/fonts.css">
   <!-- KaTeX styles (math typesetting) — fonts loaded from ../lib/fonts/ via relative paths inside the CSS -->
   <link rel="stylesheet" href="../lib/katex.min.css">
   <style>
@@ -24,7 +23,7 @@
       --text-primary: #F5F5F5;
       --text-secondary: #D8D2CC;
       --text-tertiary: #A39A92;
-      --text-muted: #6E665F;
+      --text-muted: #837A71; /* was #6E665F — nudged up for WCAG contrast at small sizes */
 
       --accent: #D97757;
       --accent-light: #E8927A;
@@ -49,8 +48,8 @@
       --orange: #fb923c;
       --orange-bg: rgba(251,146,60,0.08);
 
-      --blue: #fb923c;
-      --blue-bg: rgba(251,146,60,0.08);
+      --blue: #60a5fa;
+      --blue-bg: rgba(96,165,250,0.08);
 
       --border: rgba(255,255,255,0.06);
       --border-h: rgba(255,255,255,0.10);
@@ -237,7 +236,7 @@
       flex-shrink: 0;
     }
     .mode-chip.agent { background: var(--accent-bg); color: var(--accent-light); border: 1px solid var(--border-accent); }
-    .mode-chip.chat { background: var(--blue-bg); color: var(--blue); border: 1px solid rgba(251,146,60,0.2); }
+    .mode-chip.chat { background: var(--blue-bg); color: var(--blue); border: 1px solid rgba(96,165,250,0.2); }
     /* ═══════════════════════════════════════════
        Activity Bar
        ═══════════════════════════════════════════ */
@@ -365,7 +364,7 @@
     .no-api-banner {
       display: flex; flex-direction: column; align-items: center;
       gap: 10px; padding: 16px 18px; border-radius: var(--radius);
-      background: var(--blue-bg); border: 1px solid rgba(251,146,60,0.18);
+      background: var(--blue-bg); border: 1px solid rgba(96,165,250,0.18);
       max-width: 280px; width: 100%;
       opacity: 0;
       animation: fade-up 0.5s 1.8s ease forwards;
@@ -956,10 +955,11 @@
       border-radius: var(--radius-sm);
     }
     .agent-step-expand {
-      font-size: 8px;
+      font-size: 13px;
+      line-height: 1;
       color: var(--text-muted);
       margin-left: auto;
-      margin-top: 5px;
+      margin-top: 4px;
       transition: transform 0.2s;
       flex-shrink: 0;
     }
@@ -1171,6 +1171,323 @@
     .btn-cfg.primary:hover { background: var(--accent-light); }
     .btn-cfg.ghost { background: var(--bg-3); color: var(--text-tertiary); border: 1px solid var(--border); }
     .btn-cfg.ghost:hover { color: var(--text-secondary); border-color: var(--border-h); }
+    .btn-cfg:disabled { opacity: 0.5; cursor: wait; }
+
+    /* ═══════════════════════════════════════════
+       Agent progress meta (right side of agent log header)
+       ═══════════════════════════════════════════ */
+    .agent-log-meta {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 9.5px; font-weight: 500;
+      color: var(--text-tertiary);
+      text-transform: none; letter-spacing: 0;
+      white-space: nowrap; flex-shrink: 0;
+    }
+
+    /* Vision screenshot thumbnail inside step details */
+    .step-thumb {
+      display: block; width: 100%; max-width: 360px;
+      margin-top: 6px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+
+    /* ═══════════════════════════════════════════
+       Agent log v2 — icon steps, friendly details, live line
+       ═══════════════════════════════════════════ */
+    .step-icon {
+      width: 22px; height: 22px; border-radius: 7px;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; margin-top: 1px;
+      background: var(--bg-3);
+      border: 1px solid var(--border);
+      color: var(--text-tertiary);
+    }
+    .step-icon svg {
+      width: 12px; height: 12px;
+      fill: none; stroke: currentColor;
+      stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .tone-ok .step-icon     { color: var(--accent-light); background: var(--accent-bg); border-color: var(--border-accent); }
+    .tone-fail .step-icon   { color: var(--red); background: var(--red-bg); border-color: rgba(248,113,113,0.25); }
+    .tone-vision .step-icon { color: var(--cyan); background: var(--cyan-bg); border-color: rgba(34,211,238,0.25); }
+
+    .step-body { flex: 1; min-width: 0; }
+    .step-primary {
+      font-size: 12px; color: var(--text-secondary);
+      line-height: 1.45; word-break: break-word;
+    }
+    .tone-fail .step-primary { color: var(--text-primary); }
+    .step-secondary {
+      font-size: 10.5px; color: var(--text-muted);
+      margin-top: 1px; word-break: break-word;
+    }
+
+    .detail-prose {
+      font-size: 11.5px; line-height: 1.55; color: var(--text-secondary);
+      white-space: pre-wrap; word-break: break-word;
+      max-height: 180px; overflow-y: auto;
+      padding: 6px 8px;
+      background: var(--bg-1); border-radius: 4px;
+    }
+    .detail-prose.is-error { color: var(--red); font-family: var(--mono); font-size: 10.5px; }
+
+    .detail-kv { display: flex; flex-direction: column; gap: 3px; }
+    .kv-row { display: flex; gap: 8px; font-size: 11px; line-height: 1.45; }
+    .kv-k {
+      flex-shrink: 0; width: 76px; padding-top: 1px;
+      color: var(--text-muted); font-weight: 600;
+      font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.4px;
+    }
+    .kv-v { flex: 1; min-width: 0; color: var(--text-secondary); word-break: break-word; }
+
+    .tech-toggle {
+      margin-top: 8px; padding: 0;
+      background: none; border: none;
+      font-family: var(--sans); font-size: 10px; font-weight: 600;
+      color: var(--text-muted); cursor: pointer; text-decoration: underline;
+    }
+    .tech-toggle:hover { color: var(--text-secondary); }
+    .tech-raw { margin-top: 6px; }
+
+    .agent-live {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 0 2px;
+      font-size: 11.5px; font-style: italic; color: var(--text-muted);
+    }
+    .live-dots { display: flex; gap: 3px; }
+    .live-dots span {
+      width: 4px; height: 4px; border-radius: 50%;
+      background: var(--accent-light);
+      animation: typing-pulse 1.4s ease-in-out infinite;
+    }
+    .live-dots span:nth-child(2) { animation-delay: 0.2s; }
+    .live-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+    /* ═══════════════════════════════════════════
+       "Working on tab" banner
+       ═══════════════════════════════════════════ */
+    .run-banner {
+      flex-shrink: 0;
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 12px;
+      background: var(--accent-bg);
+      border-top: 1px solid var(--border-accent);
+      font-size: 11.5px; color: var(--text-secondary);
+      animation: voice-bar-in 200ms cubic-bezier(.16,1,.3,1) both;
+    }
+    .run-banner.hidden { display: none; }
+    .run-banner .rb-pulse {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--accent); flex-shrink: 0;
+      animation: dot-breathe 1.6s ease-in-out infinite;
+    }
+    .run-banner .rb-text {
+      flex: 1; min-width: 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .run-banner .rb-text b { color: var(--text-primary); font-weight: 600; }
+    .rb-view {
+      flex-shrink: 0; background: none;
+      border: 1px solid var(--border-accent);
+      color: var(--accent-light);
+      font-family: var(--sans); font-size: 10.5px; font-weight: 600;
+      padding: 3px 10px; border-radius: 99px;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .rb-view:hover { background: var(--accent-bg-h); color: var(--text-primary); }
+
+    /* ═══════════════════════════════════════════
+       Bubble hover actions + intent badge
+       ═══════════════════════════════════════════ */
+    .msg-col { display: flex; flex-direction: column; max-width: 88%; min-width: 0; }
+    .chat-msg.user .msg-col { align-items: flex-end; }
+    .chat-msg.assistant .msg-col { align-items: flex-start; }
+    .msg-col .chat-bubble { max-width: 100%; }
+
+    .msg-actions {
+      display: flex; gap: 2px; margin-top: 3px;
+      opacity: 0; transition: opacity 0.15s ease;
+    }
+    .chat-msg:hover .msg-actions,
+    .msg-actions:focus-within { opacity: 1; }
+    .msg-action-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: none; border: none; padding: 2px 7px;
+      border-radius: var(--radius-sm);
+      color: var(--text-muted);
+      font-family: var(--sans); font-size: 10px; font-weight: 500;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .msg-action-btn:hover { background: var(--bg-3); color: var(--text-secondary); }
+    .msg-action-btn svg {
+      width: 11px; height: 11px;
+      fill: none; stroke: currentColor;
+      stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    }
+
+    .intent-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      margin-top: 3px;
+      font-size: 9px; font-weight: 600;
+      letter-spacing: 0.5px; text-transform: uppercase;
+      color: var(--text-muted);
+      animation: msg-in 0.25s ease;
+    }
+    .intent-badge svg {
+      width: 10px; height: 10px;
+      fill: none; stroke: currentColor;
+      stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .intent-badge.agent { color: var(--accent-light); }
+    .intent-badge.chat { color: var(--blue); }
+
+    /* ═══════════════════════════════════════════
+       Settings extras: key eye, test result, advanced collapse
+       ═══════════════════════════════════════════ */
+    .key-wrap { position: relative; }
+    .key-wrap .field-input { padding-right: 30px; }
+    .key-eye {
+      position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+      width: 22px; height: 22px;
+      display: flex; align-items: center; justify-content: center;
+      background: none; border: none; border-radius: 5px;
+      color: var(--text-muted); cursor: pointer;
+      transition: all 0.15s;
+    }
+    .key-eye:hover { color: var(--text-secondary); background: var(--bg-3); }
+    .key-eye svg {
+      width: 13px; height: 13px;
+      fill: none; stroke: currentColor;
+      stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+    }
+
+    .test-result {
+      display: none; margin-top: 8px; padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 11px; line-height: 1.5; word-break: break-word;
+    }
+    .test-result.show { display: block; }
+    .test-result.ok   { background: var(--green-bg); color: var(--green); border: 1px solid rgba(52,211,153,0.2); }
+    .test-result.fail { background: var(--red-bg);   color: var(--red);   border: 1px solid rgba(248,113,113,0.2); }
+    .test-result.busy { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(251,191,36,0.2); }
+
+    .adv-toggle {
+      display: flex; align-items: center; gap: 6px;
+      width: 100%; background: none; border: none; cursor: pointer;
+      font-family: var(--sans);
+      font-size: 9px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.8px;
+      color: var(--text-muted);
+      margin: 8px 0 6px; padding: 6px 0 0;
+      border-top: 1px solid var(--border);
+      transition: color 0.15s;
+    }
+    .adv-toggle:hover { color: var(--text-secondary); }
+    .adv-toggle .adv-chevron { font-size: 8px; transition: transform 0.2s; }
+    .adv-toggle.open .adv-chevron { transform: rotate(90deg); }
+    .adv-body { display: none; }
+    .adv-body.open { display: block; }
+
+    /* ═══════════════════════════════════════════
+       Toast
+       ═══════════════════════════════════════════ */
+    .toast {
+      position: fixed; left: 50%; bottom: 74px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--bg-4); color: var(--text-primary);
+      border: 1px solid var(--border-h); border-radius: 99px;
+      padding: 7px 16px;
+      font-size: 11.5px; font-weight: 500;
+      box-shadow: 0 8px 24px -8px rgba(0,0,0,0.5);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      z-index: 200;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ═══════════════════════════════════════════
+       Keyboard focus visibility
+       ═══════════════════════════════════════════ */
+    button:focus-visible, a:focus-visible,
+    .provider-tab:focus-visible, .chat-mode-option:focus-visible,
+    .suggestion-chip:focus-visible, .agent-step-item:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* ═══════════════════════════════════════════
+       Light theme
+       ═══════════════════════════════════════════ */
+    html[data-theme="light"] {
+      --bg-root: #FAF7F3;
+      --bg-1: #F3EDE7;
+      --bg-2: #FFFFFF;
+      --bg-3: #EEE6DF;
+      --bg-4: #E5DBD2;
+      --bg-5: #D8CCC1;
+
+      --text-primary: #241E19;
+      --text-secondary: #4A423B;
+      --text-tertiary: #6E655D;
+      --text-muted: #8A8078;
+
+      --accent: #C75B3C;
+      --accent-light: #D97757;
+      --accent-bg: rgba(199,91,60,0.08);
+      --accent-bg-h: rgba(199,91,60,0.14);
+      --accent-glow: rgba(199,91,60,0.16);
+
+      --green: #059669;
+      --green-bg: rgba(5,150,105,0.08);
+      --red: #dc2626;
+      --red-bg: rgba(220,38,38,0.07);
+      --amber: #b45309;
+      --amber-bg: rgba(180,83,9,0.08);
+      --blue: #2563eb;
+      --blue-bg: rgba(37,99,235,0.07);
+
+      --border: rgba(0,0,0,0.08);
+      --border-h: rgba(0,0,0,0.15);
+      --border-accent: rgba(199,91,60,0.3);
+
+      --shadow-glow: 0 6px 22px -10px rgba(0,0,0,0.15);
+    }
+    html[data-theme="light"] .logo-text {
+      background: linear-gradient(100deg, #2A211B 30%, #C75B3C 100%);
+      -webkit-background-clip: text; background-clip: text;
+    }
+    html[data-theme="light"] .chat-bubble code { background: rgba(0,0,0,0.06); }
+    html[data-theme="light"] .chat-bubble tr:nth-child(even) td { background: rgba(0,0,0,0.025); }
+    html[data-theme="light"] .voice-mode-btn { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.08); }
+    html[data-theme="light"] .voice-mode-btn.active { background: var(--accent); border-color: var(--accent); }
+    html[data-theme="light"] .voice-close-btn { background: rgba(0,0,0,0.04); }
+    html[data-theme="light"] .input-container {
+      background: #FFFFFF;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    }
+    html[data-theme="light"] .toast { box-shadow: 0 8px 24px -8px rgba(0,0,0,0.25); }
+
+    /* ═══════════════════════════════════════════
+       Reduced motion
+       ═══════════════════════════════════════════ */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       Narrow panel widths
+       ═══════════════════════════════════════════ */
+    @media (max-width: 340px) {
+      .field-row { flex-direction: column; gap: 0; }
+      .provider-tabs { grid-template-columns: 1fr; }
+      .chat-bubble { max-width: 96%; }
+      .msg-col { max-width: 96%; }
+    }
   </style>
 </head>
 <body>
@@ -1184,6 +1501,9 @@
       <div class="logo-text">WebAgent Labs</div>
     </div>
     <div class="header-actions">
+      <button class="hdr-btn" id="themeBtn" title="Toggle light/dark theme">
+        <span class="icon" id="themeIcon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg></span>
+      </button>
       <button class="hdr-btn" id="clearLogsBtn" title="Clear">
         <span class="icon"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></span>
       </button>
@@ -1203,7 +1523,7 @@
 
   <!-- Unified Stream -->
   <div class="stream" id="stream">
-    <div class="stream-inner" id="streamInner">
+    <div class="stream-inner" id="streamInner" role="log" aria-live="polite">
       <!-- Empty State -->
       <div class="stream-empty" id="streamEmpty">
         <div class="empty-orb">
@@ -1352,21 +1672,35 @@
 
 
       <div class="provider-section-label" style="margin-top:10px">General</div>
-      <div class="field-row">
-        <div class="field"><label class="field-label">Max Steps</label><input class="field-input" id="cfgMaxSteps" type="number" min="1" max="100" value="20" /></div>
-        <div class="field"><label class="field-label">Delay (ms)</label><input class="field-input" id="cfgDelay" type="number" min="500" max="10000" step="100" value="2000" /></div>
-        <div class="field"><label class="field-label">Timeout (ms)</label><input class="field-input" id="cfgTimeout" type="number" min="5000" max="120000" step="1000" value="100000" /></div>
-        <div class="field"><label class="field-label">Max Time (s)</label><input class="field-input" id="cfgWallTimeout" type="number" min="30" max="600" step="30" value="300" /></div>
-      </div>
       <div class="field" style="margin-top:8px">
         <label class="field-label" style="display:flex;align-items:center;gap:8px;cursor:pointer">
           <input type="checkbox" id="cfgFloatingAssistant" checked style="width:auto;margin:0" />
           Show floating assistant on web pages
         </label>
         <div class="field-hint">A small button at the bottom-right of pages to summarize them. Doesn't appear on browser/internal pages.</div>
+        <div class="field-hint hidden" id="hiddenSitesRow" style="margin-top:4px">
+          Hidden on <span id="hiddenSitesCount">0</span> site(s) via the widget's &times; button —
+          <button class="no-api-settings-btn" id="hiddenSitesReset" type="button">show it everywhere again</button>
+        </div>
       </div>
 
+      <button class="adv-toggle" id="advToggle" type="button" aria-expanded="false">
+        <span class="adv-chevron" aria-hidden="true">&#9654;</span> Advanced
+      </button>
+      <div class="adv-body" id="advBody">
+        <div class="field-row">
+          <div class="field"><label class="field-label">Max Steps</label><input class="field-input" id="cfgMaxSteps" type="number" min="1" max="100" value="20" /></div>
+          <div class="field"><label class="field-label">Delay (ms)</label><input class="field-input" id="cfgDelay" type="number" min="500" max="10000" step="100" value="2000" /></div>
+          <div class="field"><label class="field-label">Timeout (ms)</label><input class="field-input" id="cfgTimeout" type="number" min="5000" max="120000" step="1000" value="100000" /></div>
+          <div class="field"><label class="field-label">Max Time (s)</label><input class="field-input" id="cfgWallTimeout" type="number" min="30" max="600" step="30" value="300" /></div>
+        </div>
+        <div class="field-hint" style="margin-bottom:4px">Max Steps = actions per task &middot; Delay = pause between actions &middot; Timeout = per-AI-call limit &middot; Max Time = whole-task limit</div>
+      </div>
+
+      <div class="test-result" id="testResult" role="status"></div>
+
       <div class="settings-actions">
+        <button class="btn-cfg ghost" id="testBtn" title="Verify endpoint, key and model for the selected provider">Test</button>
         <button class="btn-cfg primary" id="saveBtn">Save</button>
         <button class="btn-cfg ghost" id="closeCfgBtn">Cancel</button>
       </div>
@@ -1375,6 +1709,13 @@
 
   <!-- Activity Bar -->
   <div class="activity-bar" id="activityBar"></div>
+
+  <!-- "Working on tab" banner (shown while the agent runs) -->
+  <div class="run-banner hidden" id="runBanner">
+    <span class="rb-pulse" aria-hidden="true"></span>
+    <span class="rb-text" id="runBannerText">Working…</span>
+    <button class="rb-view" id="runBannerView" type="button">View tab</button>
+  </div>
 
   <!-- Voice Mode bar (in-flow, sits above the input — never covers the log) -->
   <div class="voice-bar hidden" id="voiceOverlay" data-state="idle">
@@ -1431,6 +1772,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Toast (transient confirmations) -->
+  <div class="toast" id="toast" role="status"></div>
 
   <!-- Markdown + math libraries (bundled locally — no remote code) -->
   <script src="../lib/marked.min.js"></script>

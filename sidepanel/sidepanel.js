@@ -49,6 +49,78 @@
   var voiceTranscript  = document.getElementById("voiceTranscript");
   var voiceCloseBtn    = document.getElementById("voiceCloseBtn");
 
+  var themeBtn       = document.getElementById("themeBtn");
+  var themeIcon      = document.getElementById("themeIcon");
+  var runBanner      = document.getElementById("runBanner");
+  var runBannerText  = document.getElementById("runBannerText");
+  var runBannerView  = document.getElementById("runBannerView");
+  var toastEl        = document.getElementById("toast");
+  var testBtn        = document.getElementById("testBtn");
+  var testResult     = document.getElementById("testResult");
+  var advToggle      = document.getElementById("advToggle");
+  var advBody        = document.getElementById("advBody");
+
+  /* ── Shared inline icons ── */
+  var ICON_COPY  = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>';
+  var ICON_CHECK = '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
+  var ICON_RETRY = '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>';
+  var ICON_BOLT  = '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+  var ICON_CHAT  = '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>';
+  var ICON_SUN   = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+  var ICON_MOON  = '<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>';
+  var ICON_EYE     = '<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var ICON_EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+  /* ── Theme (persisted; defaults to OS preference) ── */
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+    if (themeIcon) themeIcon.innerHTML = (t === "light") ? ICON_MOON : ICON_SUN;
+    if (themeBtn) themeBtn.title = (t === "light") ? "Switch to dark theme" : "Switch to light theme";
+  }
+  (function initTheme() {
+    var t = null;
+    try { t = localStorage.getItem("webwright.theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") {
+      t = (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+    }
+    applyTheme(t);
+    // The preference is shared with the floating page widget via chrome.storage —
+    // whichever surface toggles it, the other follows live.
+    try {
+      chrome.storage.local.get("webwright.theme", function(res) {
+        var st = res && res["webwright.theme"];
+        if ((st === "light" || st === "dark") && st !== document.documentElement.getAttribute("data-theme")) {
+          applyTheme(st);
+          try { localStorage.setItem("webwright.theme", st); } catch (e) {}
+        }
+      });
+      chrome.storage.onChanged.addListener(function(changes, area) {
+        if (area !== "local" || !changes["webwright.theme"]) return;
+        var nv = changes["webwright.theme"].newValue;
+        if (nv === "light" || nv === "dark") {
+          applyTheme(nv);
+          try { localStorage.setItem("webwright.theme", nv); } catch (e) {}
+        }
+      });
+    } catch (e) {}
+  })();
+  if (themeBtn) themeBtn.addEventListener("click", function() {
+    var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    try { localStorage.setItem("webwright.theme", next); } catch (e) {}
+    try { chrome.storage.local.set({ "webwright.theme": next }); } catch (e) {}
+    applyTheme(next);
+  });
+
+  /* ── Toast ── */
+  var toastTimer = null;
+  function showToast(text) {
+    if (!toastEl) return;
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function() { toastEl.classList.remove("show"); }, 1800);
+  }
+
   var chatMode = (function() {
     try {
       var stored = localStorage.getItem("webwright.chatMode");
@@ -137,42 +209,82 @@
     calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
   };
 
+  /** Chips tailored to the page the user is currently on. */
+  function contextualChipsFor(url) {
+    var chips = [];
+    var u = null, host = "";
+    try { u = new URL(url); host = u.hostname.replace(/^www\./, ""); } catch (e) { return chips; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return chips;
+
+    chips.push({ text: "Summarize this page", desc: "Quick summary of " + (host || "the page"), icon: "doc", mode: "chat" });
+
+    if (host.indexOf("youtube.com") >= 0) {
+      if (u.pathname === "/watch") chips.push({ text: "Like this video", desc: "Likes the video you're watching", icon: "nav" });
+      else chips.push({ text: "Search YouTube for tutorials", desc: "Searches YouTube", icon: "search" });
+    } else if (/(^|\.)(amazon|flipkart|myntra)\./.test(host)) {
+      chips.push({ text: "Find cheaper alternatives", desc: "Searches for similar products", icon: "shop" });
+    } else if (host.indexOf("github.com") >= 0) {
+      chips.push({ text: "Explain this repository", desc: "What this project does", icon: "doc", mode: "chat" });
+    } else if (/mail\.google\.|outlook\./.test(host)) {
+      chips.push({ text: "Check my unread emails", desc: "Summarizes unread mail", icon: "mail" });
+    } else if (/reddit\.com|news\.ycombinator/.test(host)) {
+      chips.push({ text: "Summarize the comments", desc: "Key takes from the thread", icon: "doc", mode: "chat" });
+    }
+    return chips;
+  }
+
   function renderRandomChips() {
     var container = document.getElementById("suggestionsContainer");
     if (!container) return;
+
+    function render(items) {
+      container.innerHTML = "";
+      items.forEach(function(item, idx) {
+        var btn = document.createElement("button");
+        btn.className = "suggestion-chip";
+        btn.setAttribute("data-text", item.text);
+        if (item.mode) btn.setAttribute("data-mode", item.mode);
+        btn.style.animationDelay = (2.0 + idx * 0.15) + "s";
+        btn.innerHTML =
+          '<div class="chip-icon">' + (CHIP_ICONS[item.icon] || CHIP_ICONS.search) + '</div>' +
+          '<div class="chip-text">' +
+            '<div class="chip-label"></div>' +
+            '<div class="chip-desc"></div>' +
+          '</div>';
+        btn.querySelector(".chip-label").textContent = item.text;
+        btn.querySelector(".chip-desc").textContent = item.desc;
+        btn.addEventListener("click", function() {
+          var text = btn.getAttribute("data-text");
+          var mode = btn.getAttribute("data-mode");
+          if (text && !isRunning) {
+            if (mode === "chat" || text.toLowerCase().indexOf("summarize") >= 0) {
+              chatSend(text);
+            } else {
+              // Run the task on the current tab — no tab-choice prompt.
+              agentSend(text, true);
+            }
+          }
+        });
+        container.appendChild(btn);
+      });
+    }
+
     var shuffled = SUGGESTION_POOL.slice();
     for (var i = shuffled.length - 1; i > 0; i--) {
       var j = Math.floor(Math.random() * (i + 1));
       var tmp = shuffled[i]; shuffled[i] = shuffled[j]; shuffled[j] = tmp;
     }
-    var picked = shuffled.slice(0, 3);
-    container.innerHTML = "";
-    picked.forEach(function(item, idx) {
-      var btn = document.createElement("button");
-      btn.className = "suggestion-chip";
-      btn.setAttribute("data-text", item.text);
-      if (item.mode) btn.setAttribute("data-mode", item.mode);
-      btn.style.animationDelay = (2.0 + idx * 0.15) + "s";
-      btn.innerHTML =
-        '<div class="chip-icon">' + (CHIP_ICONS[item.icon] || CHIP_ICONS.search) + '</div>' +
-        '<div class="chip-text">' +
-          '<div class="chip-label">' + item.text + '</div>' +
-          '<div class="chip-desc">' + item.desc + '</div>' +
-        '</div>';
-      btn.addEventListener("click", function() {
-        var text = btn.getAttribute("data-text");
-        var mode = btn.getAttribute("data-mode");
-        if (text && !isRunning) {
-          if (mode === "chat" || text.toLowerCase().indexOf("summarize") >= 0) {
-            chatSend(text);
-          } else {
-            // Run the task on the current tab — no tab-choice prompt.
-            agentSend(text, true);
-          }
-        }
+
+    // Lead with chips relevant to the page the user is on, top up with random picks.
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+        var ctx = [];
+        try { ctx = contextualChipsFor((tabs && tabs[0] && tabs[0].url) || ""); } catch (e) {}
+        render(ctx.concat(shuffled).slice(0, 3));
       });
-      container.appendChild(btn);
-    });
+    } catch (e) {
+      render(shuffled.slice(0, 3));
+    }
   }
   function updateEmptyState(providers) {
     var chips = document.getElementById("suggestionsContainer");
@@ -284,6 +396,49 @@
     if (streamEmpty) streamEmpty.style.display = "none";
   }
 
+  var lastUserText = ""; // most recent user message — powers the Retry action
+
+  /** Hover actions under an assistant bubble (Copy, optional Retry). */
+  function buildMsgActions(content, retryText) {
+    var actions = document.createElement("div");
+    actions.className = "msg-actions";
+
+    var copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "msg-action-btn";
+    copyBtn.innerHTML = ICON_COPY + "<span>Copy</span>";
+    copyBtn.addEventListener("click", function() {
+      try { navigator.clipboard.writeText(typeof content === "string" ? content : ""); } catch (e) {}
+      copyBtn.innerHTML = ICON_CHECK + "<span>Copied</span>";
+      setTimeout(function() { copyBtn.innerHTML = ICON_COPY + "<span>Copy</span>"; }, 1200);
+    });
+    actions.appendChild(copyBtn);
+
+    if (retryText) {
+      var retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "msg-action-btn";
+      retryBtn.title = "Ask again";
+      retryBtn.innerHTML = ICON_RETRY + "<span>Retry</span>";
+      retryBtn.addEventListener("click", function() {
+        if (!isRunning) chatSend(retryText);
+      });
+      actions.appendChild(retryBtn);
+    }
+    return actions;
+  }
+
+  /** Small "→ Agent / → Chat" badge under a user message, showing how it was routed. */
+  function markIntent(msgEl, intent) {
+    if (!msgEl) return;
+    var col = msgEl.querySelector(".msg-col");
+    if (!col || col.querySelector(".intent-badge")) return;
+    var b = document.createElement("div");
+    b.className = "intent-badge " + (intent === "agent" ? "agent" : "chat");
+    b.innerHTML = (intent === "agent" ? ICON_BOLT + "<span>Agent</span>" : ICON_CHAT + "<span>Chat</span>");
+    col.appendChild(b);
+  }
+
   function addChatMessage(type, content) {
     hideEmpty();
     var msg = document.createElement("div");
@@ -299,20 +454,35 @@
       bubble.textContent = content;
     }
 
-    msg.appendChild(bubble);
+    if (type === "system-info") {
+      // Centered pill — no column wrapper or actions.
+      msg.appendChild(bubble);
+    } else {
+      var col = document.createElement("div");
+      col.className = "msg-col";
+      col.appendChild(bubble);
+      if (type === "assistant") col.appendChild(buildMsgActions(content, null));
+      if (type === "user") lastUserText = content;
+      msg.appendChild(col);
+    }
+
     streamInner.insertBefore(msg, chatTyping);
     scrollToBottom();
+    return msg;
   }
 
   /* Streaming assistant bubble: plain text + blinking caret while tokens arrive,
      then re-rendered as markdown on finish. Mirrors the in-page card's feel. */
-  function createStreamingAssistant() {
+  function createStreamingAssistant(userText) {
     hideEmpty();
     var msg = document.createElement("div");
     msg.className = "chat-msg assistant";
+    var col = document.createElement("div");
+    col.className = "msg-col";
     var bubble = document.createElement("div");
     bubble.className = "chat-bubble streaming";
-    msg.appendChild(bubble);
+    col.appendChild(bubble);
+    msg.appendChild(col);
     streamInner.insertBefore(msg, chatTyping);
     scrollToBottom();
     return {
@@ -331,11 +501,13 @@
         } else {
           bubble.textContent = "(no response)";
         }
+        col.appendChild(buildMsgActions(full || "", userText || null));
         scrollToBottom();
       },
       fail: function (errText) {
         bubble.classList.remove("streaming");
         bubble.textContent = "Error: " + errText;
+        if (userText) col.appendChild(buildMsgActions("", userText));
         scrollToBottom();
       }
     };
@@ -370,6 +542,36 @@
     return text.replace(/\[data-agent-id="[^"]*"\]/g, "target element").replace(/\s{2,}/g, " ").trim();
   }
 
+  /* ── Live run progress (step counter · elapsed · vision flag) ── */
+  var agentLogMeta = null;
+  var agentRunStart = null;
+  var runTimerId = null;
+  var agentVisionMode = false;
+  var lastStatusStep = 0;
+  var lastStatusMax = 20;
+
+  function fmtElapsed(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function updateRunMeta() {
+    if (!agentLogMeta) return;
+    var parts = [];
+    if (lastStatusStep > 0) parts.push("Step " + lastStatusStep + "/" + lastStatusMax);
+    if (agentRunStart) parts.push(fmtElapsed(Date.now() - agentRunStart));
+    if (agentVisionMode) parts.push("vision");
+    agentLogMeta.textContent = parts.join(" · ");
+  }
+
+  function startRunTimer() {
+    stopRunTimer();
+    runTimerId = setInterval(updateRunMeta, 1000);
+  }
+  function stopRunTimer() {
+    if (runTimerId) { clearInterval(runTimerId); runTimerId = null; }
+  }
+
   /** Create the agent log bubble (one per agent run, steps appended live) */
   function createAgentLogBubble(goal) {
     hideEmpty();
@@ -382,7 +584,8 @@
     bubble.innerHTML =
       '<div class="agent-log-header">' +
         '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>' +
-        'Agent Working' +
+        'Working on it' +
+        '<span class="agent-log-meta"></span>' +
       '</div>' +
       '<div class="agent-log-steps" id="agentStepsContainer"></div>';
 
@@ -391,12 +594,18 @@
 
     agentLogBubble = msg;
     agentLogSteps = bubble.querySelector(".agent-log-steps");
+    agentLogMeta = bubble.querySelector(".agent-log-meta");
     agentStepCount = 0;
     lastShownLabel = "";
     pendingThinking = null;
     pendingRawContent = null;
     pendingParsedAction = null;
     pendingOllamaResponse = null;
+    pendingVisionThumb = null;
+    agentVisionMode = false;
+    agentRunStart = Date.now();
+    startRunTimer();
+    updateRunMeta();
     scrollToBottom();
   }
 
@@ -408,69 +617,116 @@
   var pendingRawContent = null;
   var pendingParsedAction = null;
   var pendingOllamaResponse = null;
+  var pendingVisionThumb = null; // annotated screenshot thumbnail (vision steps)
 
-  /** Human-friendly action description */
-  function describeAction(data) {
-    if (!data || !data.action) return "Processing...";
-    // Vision mode indicator: show whether LLM used element number or raw coords
-    var visionTag = "";
-    if (data._somSelector) {
-      visionTag = " [vision: element #" + data.element + "]";
-    } else if (data.element != null && !data._somSelector) {
-      visionTag = " [vision: element #" + data.element + "]";
-    } else if (data.x != null && data.y != null && !data.selector) {
-      visionTag = " [vision: coords (" + data.x + "," + data.y + ")]";
-    }
-    switch (data.action) {
+  /* ── Step icons (stroke SVGs, tinted via currentColor) ── */
+  var STEP_ICONS = {
+    navigate:   '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>',
+    click:      '<svg viewBox="0 0 24 24"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>',
+    type:       '<svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
+    scroll:     '<svg viewBox="0 0 24 24"><polyline points="7 13 12 18 17 13"/><polyline points="7 6 12 11 17 6"/></svg>',
+    wait:       '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    select:     '<svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>',
+    key:        '<svg viewBox="0 0 24 24"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 01-4 4H4"/></svg>',
+    hover:      '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><line x1="12" y1="1" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="1" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="23" y2="12"/></svg>',
+    tab_open:   '<svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+    tab_switch: '<svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>',
+    tab_close:  '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>',
+    vision:     '<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+    retry:      '<svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>',
+    info:       '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    spark:      '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    learn:      '<svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>'
+  };
+
+  function hostOf(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return url || ""; }
+  }
+
+  /** Executed-action → { text, sub, icon } in plain past-tense language */
+  function describeExec(act, res) {
+    switch (act.action) {
       case "click":
-        var t = data.description || "";
-        return (t ? "Clicking the " + truncate(t, 50) : "Clicking an element") + visionTag;
+        return { text: "Clicked " + (act.description ? "“" + truncate(act.description, 60) + "”" : "an element"),
+                 sub: res.clickedText ? "hit “" + truncate(res.clickedText, 50) + "”" : "", icon: "click" };
       case "type":
-        if (data.then_submit) return 'Searching for "' + truncate(data.value || "", 40) + '"' + visionTag;
-        var into = data.description || "a field";
-        return 'Typing "' + truncate(data.value || "", 40) + '" in ' + truncate(into, 30) + visionTag;
+        if (act.then_submit) return { text: "Searched for “" + truncate(act.value || "", 50) + "”", sub: "", icon: "type" };
+        return { text: "Typed “" + truncate(act.value || "", 50) + "”",
+                 sub: act.description ? "into " + truncate(act.description, 45) : "", icon: "type" };
       case "navigate":
-        var url = data.url || "";
-        var domain = url;
-        try { domain = new URL(url).hostname.replace(/^www\./, ""); } catch(e) {}
-        return "Opening " + truncate(domain, 40);
+        return { text: "Going to " + hostOf(act.url), sub: truncate(act.url || "", 70), icon: "navigate" };
       case "scroll":
-        return "Scrolling " + (data.direction || "down") + " to see more";
+        return { text: "Scrolled " + (act.direction || "down") + " to see more", sub: "", icon: "scroll" };
       case "wait":
-        return "Waiting for page to load";
+        return { text: "Waiting for the page", sub: act.reason ? truncate(act.reason, 60) : "", icon: "wait" };
       case "select":
-        return 'Choosing "' + truncate(data.value || "", 40) + '"';
+        return { text: "Chose “" + truncate(act.value || "", 50) + "”", sub: "", icon: "select" };
       case "key":
-        return "Pressing " + (data.key || "key");
+        return { text: "Pressed " + (act.key || "a key"), sub: "", icon: "key" };
       case "hover":
-        return "Hovering over " + truncate(data.description || "element", 40) + visionTag;
-      case "done":
-        return data.summary || "Task complete!";
-      case "error":
-        return "Couldn't proceed" + (data.reason ? " — " + data.reason : "");
+        return { text: "Hovering over " + truncate(act.description || "an element", 50), sub: "", icon: "hover" };
+      case "open_tab":
+        return { text: "Opened a new tab", sub: hostOf(act.url), icon: "tab_open" };
+      case "switch_tab":
+        return { text: "Switched to another tab",
+                 sub: (res.stateAfter && res.stateAfter.url) ? hostOf(res.stateAfter.url) : "", icon: "tab_switch" };
+      case "close_tab":
+        return { text: "Closed a tab", sub: "", icon: "tab_close" };
       default:
-        return data.action;
+        return { text: act.action || "Working…", sub: "", icon: "spark" };
     }
   }
 
-  /** Get friendly text for a log entry */
-  function friendlyLabel(kind, data, label) {
+  /** Technical escalation reason → short human phrase for the step's sub-line */
+  function shortEscalationReason(r) {
+    if (!r) return "";
+    if (/unparseable|parse/i.test(r)) return "the model's reply wasn't usable";
+    if (/0 interactive elements|Capture failed|Cannot inject/i.test(r)) return "the page couldn't be read";
+    if (/repeated|cycle|stuck|oscillat|no observable|unchanged/i.test(r)) return "it was going in circles";
+    if (/gave up/i.test(r)) return "the model was unsure";
+    if (/Sticky vision/i.test(r)) return "this page works better visually";
+    if (/PDF/i.test(r)) return "PDFs need the visual mode";
+    if (/failed/i.test(r)) return "the last action failed";
+    return truncate(r, 80);
+  }
+
+  /** Log entry → { text, sub, tone, icon } or null (hidden internal noise) */
+  function stepInfo(kind, data, label) {
     if (kind === "execution") {
       var act = data.action || {};
       var res = data.result || {};
-      if (res.success) return describeAction(act);
-      return "Retrying with a different approach...";
+      if (!res.success) {
+        return { text: "That didn't work — trying another way",
+                 sub: res.error ? truncate(String(res.error), 90) : "", tone: "fail", icon: "retry" };
+      }
+      var info = describeExec(act, res);
+      var viaVision = data.mode === "vision_escalation" || act._somSelector != null || act.element != null ||
+        (act.x != null && act.selector == null && act.action !== "scroll");
+      if (viaVision && act.action !== "navigate") {
+        info.sub = (info.sub ? info.sub + " · " : "") + "found visually";
+      }
+      info.tone = "ok";
+      return info;
     }
     if (kind === "system") {
-      if (label && label.indexOf("Achieved") >= 0) return null; // handled separately as done summary
-      if (label && (label.indexOf("Escalat") >= 0 || label.indexOf("Switching to Vision") >= 0)) return "Using vision 👁️";
-      if (label && label.indexOf("Progress") >= 0) return null; // handled separately
-      if (label && label.indexOf("Aborted") >= 0) return "Task stopped";
-      if (label && label.indexOf("Notice") >= 0) return data.text || label; // user-facing notice
+      if (!label) return null;
+      if (label.indexOf("Escalat") >= 0) {
+        var why = shortEscalationReason(data.reason);
+        return { text: "Taking a closer look at the screen", sub: why ? "because " + why : "", tone: "vision", icon: "vision" };
+      }
+      if (label.indexOf("Aborted") >= 0) return { text: "Task stopped", sub: "", tone: "info", icon: "info" };
+      if (label.indexOf("Notice") >= 0) return { text: data.text || label, sub: "", tone: "info", icon: "info" };
+      if (label.indexOf("PDF Detected") >= 0) return { text: "This is a PDF — working from screenshots", sub: "", tone: "vision", icon: "vision" };
+      if (label.indexOf("Playbook Updated") >= 0) return { text: "Learned a tip about this site for next time", sub: data.tip ? truncate(data.tip, 90) : "", tone: "info", icon: "learn" };
+      if (label.indexOf("New Tab Created") >= 0) return { text: "Opened a background tab to work in", sub: "", tone: "info", icon: "tab_open" };
+      if (label.indexOf("Redirecting") >= 0) return { text: "This page can't be automated — starting from Google", sub: "", tone: "info", icon: "navigate" };
       return null;
     }
     if (kind === "error" || kind === "ollama_error") {
-      return "Something went wrong — retrying...";
+      if (label && label.indexOf("Rejected Image") >= 0) {
+        return { text: "Your model can't see screenshots", sub: "Set a vision-capable model in Settings", tone: "fail", icon: "vision" };
+      }
+      return { text: "Hit a snag — retrying", sub: "", tone: "fail", icon: "retry" };
     }
     return null;
   }
@@ -491,27 +747,14 @@
       if (label.indexOf("Escalat") >= 0) return true;
       if (label.indexOf("Progress") >= 0) return true; // for progress summary
       if (label.indexOf("Aborted") >= 0) return true;
-      if (label.indexOf("Notice") >= 0) return true; // user-facing notice (e.g. opened a new tab)
+      if (label.indexOf("Notice") >= 0) return true;   // user-facing notice (e.g. opened a new tab)
+      if (label.indexOf("PDF Detected") >= 0) return true;
+      if (label.indexOf("Playbook Updated") >= 0) return true;
+      if (label.indexOf("New Tab Created") >= 0) return true;
+      if (label.indexOf("Redirecting") >= 0) return true;
       return false;
     }
     return false;
-  }
-
-  /** Get dot color class for a step */
-  function stepDotClass(kind, data) {
-    if (kind === "execution") {
-      var res = data.result || {};
-      return res.success ? "acting" : "error";
-    }
-    if (kind === "error" || kind === "ollama_error") return "error";
-    if (kind === "system") {
-      var label = data._label || "";
-      if (label.indexOf("Achieved") >= 0) return "success";
-      if (label.indexOf("Escalat") >= 0) return "info";
-      if (label.indexOf("Progress") >= 0) return "info";
-      return "info";
-    }
-    return "info";
   }
 
   /** Add a step to the current agent log bubble */
@@ -561,35 +804,42 @@
       return;
     }
 
-    // Normal step
-    data._label = label; // pass label for dot color detection
-    var text = friendlyLabel(kind, data, label);
-    if (text && text.length > 50) text = text.slice(0, 47) + "…";
-    if (!text) return;
+    // Track vision mode for the header meta line
+    if (kind === "system" && label && (label.indexOf("Escalat") >= 0 || label.indexOf("Vision") >= 0)) {
+      agentVisionMode = true;
+      updateRunMeta();
+    }
 
-    // Deduplicate
-    if (text === lastShownLabel) return;
-    lastShownLabel = text;
+    // Normal step
+    var info = stepInfo(kind, data, label);
+    if (!info) return;
+
+    // Deduplicate consecutive identical steps
+    var dedupeKey = info.text + "|" + (info.sub || "");
+    if (dedupeKey === lastShownLabel) return;
+    lastShownLabel = dedupeKey;
 
     // Voice narration of live steps (throttled / drop-stale inside VoiceController)
-    VoiceController.narrate(text);
+    VoiceController.narrate(info.text);
 
     var step = document.createElement("div");
-    step.className = "agent-step-item";
+    step.className = "agent-step-item tone-" + (info.tone || "info");
 
     // Capture buffered LLM data for this step
     var stepLLMData = null;
-    if (pendingThinking || pendingRawContent || pendingParsedAction || pendingOllamaResponse) {
+    if (pendingThinking || pendingRawContent || pendingParsedAction || pendingOllamaResponse || pendingVisionThumb) {
       stepLLMData = {
         thinking: pendingThinking,
         rawContent: pendingRawContent,
         parsedAction: pendingParsedAction,
-        response: pendingOllamaResponse
+        response: pendingOllamaResponse,
+        visionThumb: pendingVisionThumb
       };
       pendingThinking = null;
       pendingRawContent = null;
       pendingParsedAction = null;
       pendingOllamaResponse = null;
+      pendingVisionThumb = null;
     }
 
     // For error logs, extract real error info for the detail panel
@@ -603,92 +853,131 @@
       errorDetail = errMsg;
     }
 
-    var hasDetail = !!stepLLMData || !!errorDetail;
-    var dotCls = stepDotClass(kind, data);
+    // Escalation steps get special detail treatment: the buffered LLM data at
+    // this moment belongs to the failed DOM attempt that CAUSED the switch —
+    // label it as such instead of presenting it as this step's own work.
+    var isEscalation = kind === "system" && label.indexOf("Escalat") >= 0;
+    var hasDetail = !!stepLLMData || !!errorDetail || (isEscalation && !!data.reason);
     step.innerHTML =
-      '<div class="agent-step-dot ' + dotCls + '"></div>' +
-      '<div class="agent-step-text"></div>' +
-      (hasDetail ? '<div class="agent-step-expand">&#9654;</div>' : '');
+      '<div class="step-icon">' + (STEP_ICONS[info.icon] || STEP_ICONS.spark) + '</div>' +
+      '<div class="step-body">' +
+        '<div class="step-primary"></div>' +
+        (info.sub ? '<div class="step-secondary"></div>' : '') +
+      '</div>' +
+      (hasDetail ? '<div class="agent-step-expand">&#8250;</div>' : '');
+    step.querySelector(".step-primary").textContent = info.text;
+    if (info.sub) step.querySelector(".step-secondary").textContent = info.sub;
 
     if (hasDetail) {
       step.classList.add("has-detail");
-      // Build detail panel
       var detailEl = document.createElement("div");
       detailEl.className = "agent-step-detail";
       var detailHtml = "";
 
+      // Raw model output — for debugging, hidden behind a toggle (shared below)
+      var rawToggleHtml = "";
+      if (stepLLMData && (stepLLMData.rawContent || stepLLMData.parsedAction)) {
+        var rawDump = "";
+        if (stepLLMData.rawContent) rawDump += stepLLMData.rawContent;
+        if (stepLLMData.parsedAction) rawDump += (rawDump ? "\n\n" : "") + JSON.stringify(stepLLMData.parsedAction, null, 2);
+        rawToggleHtml = '<button class="tech-toggle" type="button">Show raw data</button>' +
+          '<pre class="detail-content tech-raw hidden">' + esc(rawDump) + '</pre>';
+      }
+
+      if (isEscalation) {
+        // The buffered data here is the DOM attempt that triggered the switch —
+        // show the trigger first, and label the old reasoning honestly.
+        if (data.reason) {
+          detailHtml += '<div class="detail-section">' +
+            '<div class="detail-label">Why switching</div>' +
+            '<div class="detail-prose">' + esc(data.reason) + '</div>' +
+            '</div>';
+        }
+        if (stepLLMData && stepLLMData.thinking) {
+          detailHtml += '<div class="detail-section">' +
+            '<div class="detail-label">Previous attempt&#8217;s reasoning</div>' +
+            '<div class="detail-prose">' + esc(stepLLMData.thinking) + '</div>' +
+            '</div>';
+        }
+        detailHtml += rawToggleHtml;
+      } else {
+
+      if (stepLLMData && stepLLMData.visionThumb) {
+        detailHtml += '<div class="detail-section">' +
+          '<div class="detail-label">What it saw</div>' +
+          '<img class="step-thumb" alt="Annotated screenshot the vision model analyzed" src="data:image/png;base64,' + stepLLMData.visionThumb + '" />' +
+          '</div>';
+      }
+
       if (stepLLMData && stepLLMData.thinking) {
         detailHtml += '<div class="detail-section">' +
-          '<div class="detail-label">Thinking</div>' +
-          '<pre class="detail-content">' + esc(stepLLMData.thinking) + '</pre>' +
+          '<div class="detail-label">Why</div>' +
+          '<div class="detail-prose">' + esc(stepLLMData.thinking) + '</div>' +
           '</div>';
       }
 
-      if (stepLLMData && stepLLMData.rawContent) {
-        detailHtml += '<div class="detail-section">' +
-          '<div class="detail-label">Raw Output</div>' +
-          '<pre class="detail-content">' + esc(stepLLMData.rawContent) + '</pre>' +
-          '</div>';
+      // Friendly key/value rows built from the decided action + model info
+      var rows = "";
+      function kvRow(k, v) {
+        return '<div class="kv-row"><span class="kv-k">' + esc(k) + '</span><span class="kv-v">' + esc(truncate(String(v), 140)) + '</span></div>';
       }
-
-      if (stepLLMData && stepLLMData.parsedAction) {
-        detailHtml += '<div class="detail-section">' +
-          '<div class="detail-label">Parsed Action</div>' +
-          '<pre class="detail-content">' + esc(JSON.stringify(stepLLMData.parsedAction, null, 2)) + '</pre>' +
-          '</div>';
+      var pa = stepLLMData && stepLLMData.parsedAction;
+      if (pa) {
+        if (pa.action) rows += kvRow("Action", pa.action);
+        if (pa.description) rows += kvRow("Target", pa.description);
+        if (pa.value) rows += kvRow("Text", pa.value);
+        if (pa.url) rows += kvRow("URL", pa.url);
+        if (pa.key) rows += kvRow("Key", pa.key);
+        if (pa.direction) rows += kvRow("Direction", pa.direction);
+        if (pa.element != null) rows += kvRow("Marked box", "#" + pa.element);
+        if (pa.tabId != null) rows += kvRow("Tab", pa.tabId);
+        if (pa.reason) rows += kvRow("Reason", pa.reason);
       }
-
-      if (stepLLMData && stepLLMData.response) {
-        var respSummary = {};
-        if (stepLLMData.response.model) respSummary.model = stepLLMData.response.model;
-        if (stepLLMData.response.provider) respSummary.provider = stepLLMData.response.provider;
-        if (stepLLMData.response.elapsed_ms) respSummary.elapsed_ms = stepLLMData.response.elapsed_ms;
+      var resp = stepLLMData && stepLLMData.response;
+      if (resp && (resp.model || resp.elapsed_ms)) {
+        rows += kvRow("Model", (resp.model || "") + (resp.elapsed_ms ? " · " + (resp.elapsed_ms / 1000).toFixed(1) + "s" : ""));
+      }
+      if (rows) {
         detailHtml += '<div class="detail-section">' +
-          '<div class="detail-label">Model Info</div>' +
-          '<pre class="detail-content">' + esc(JSON.stringify(respSummary, null, 2)) + '</pre>' +
+          '<div class="detail-label">Details</div>' +
+          '<div class="detail-kv">' + rows + '</div>' +
           '</div>';
       }
 
       if (errorDetail) {
         detailHtml += '<div class="detail-section">' +
-          '<div class="detail-label">Error Details</div>' +
-          '<pre class="detail-content" style="color:var(--red)">' + esc(errorDetail) + '</pre>' +
+          '<div class="detail-label">What went wrong</div>' +
+          '<div class="detail-prose is-error">' + esc(errorDetail) + '</div>' +
           '</div>';
       }
+
+      detailHtml += rawToggleHtml;
+
+      } // end non-escalation detail build
 
       detailEl.innerHTML = detailHtml;
       step.appendChild(detailEl);
 
-      // Click to toggle
-      step.addEventListener("click", function() {
+      var techBtn = detailEl.querySelector(".tech-toggle");
+      if (techBtn) {
+        techBtn.addEventListener("click", function(e) {
+          e.stopPropagation();
+          var raw = detailEl.querySelector(".tech-raw");
+          var nowHidden = raw.classList.toggle("hidden");
+          techBtn.textContent = nowHidden ? "Show raw data" : "Hide raw data";
+          scrollToBottom();
+        });
+      }
+
+      // Click the row to expand; clicks inside the detail panel shouldn't collapse it
+      step.addEventListener("click", function(e) {
+        if (e.target.closest(".agent-step-detail")) return;
         step.classList.toggle("expanded");
         scrollToBottom();
       });
     }
 
     agentLogSteps.appendChild(step);
-
-    // Typewriter effect
-    var textEl = step.querySelector(".agent-step-text");
-    var escaped = esc(text);
-    if (!isReplaying && escaped.length > 0) {
-      textEl.textContent = "";
-      textEl.classList.add("typewriter");
-      var charIdx = 0;
-      var typeInterval = setInterval(function() {
-        if (charIdx < escaped.length) {
-          textEl.textContent += escaped[charIdx];
-          charIdx++;
-          scrollToBottom();
-        } else {
-          clearInterval(typeInterval);
-          textEl.classList.remove("typewriter");
-        }
-      }, 18);
-    } else {
-      textEl.textContent = text;
-    }
-
     scrollToBottom();
   }
 
@@ -696,40 +985,46 @@
   function finishAgentLog(type, summary) {
     if (!agentLogSteps) return;
 
-    // Update header
+    // Update header — keep the meta span (step count · total time) alive
     if (agentLogBubble) {
       var header = agentLogBubble.querySelector(".agent-log-header");
       if (header) {
+        var metaText = agentLogMeta ? agentLogMeta.textContent : "";
         if (type === "done") {
           header.innerHTML =
             '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>' +
-            'Agent Completed';
-          header.style.color = "var(--text-secondary)";
+            'Done' +
+            '<span class="agent-log-meta"></span>';
+          header.style.color = "var(--green)";
         } else {
           header.innerHTML =
             '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>' +
-            'Agent Stopped';
+            'Stopped early' +
+            '<span class="agent-log-meta"></span>';
           header.style.color = "var(--text-muted)";
         }
+        agentLogMeta = header.querySelector(".agent-log-meta");
+        agentLogMeta.textContent = metaText;
       }
     }
 
     // Render final thinking if buffered (from last LLM call before done)
     if (pendingThinking) {
       var thinkStep = document.createElement("div");
-      thinkStep.className = "agent-step-item has-detail";
+      thinkStep.className = "agent-step-item tone-info has-detail";
       thinkStep.innerHTML =
-        '<div class="agent-step-dot acting"></div>' +
-        '<div class="agent-step-text">Final reasoning</div>' +
-        '<div class="agent-step-expand">&#9654;</div>';
+        '<div class="step-icon">' + STEP_ICONS.spark + '</div>' +
+        '<div class="step-body"><div class="step-primary">Final reasoning</div></div>' +
+        '<div class="agent-step-expand">&#8250;</div>';
       var thinkDetail = document.createElement("div");
       thinkDetail.className = "agent-step-detail";
       thinkDetail.innerHTML = '<div class="detail-section">' +
-        '<div class="detail-label">Thinking</div>' +
-        '<pre class="detail-content">' + esc(pendingThinking) + '</pre>' +
+        '<div class="detail-label">Why</div>' +
+        '<div class="detail-prose">' + esc(pendingThinking) + '</div>' +
         '</div>';
       thinkStep.appendChild(thinkDetail);
-      thinkStep.addEventListener("click", function() {
+      thinkStep.addEventListener("click", function(e) {
+        if (e.target.closest(".agent-step-detail")) return;
         thinkStep.classList.toggle("expanded");
       });
       agentLogSteps.appendChild(thinkStep);
@@ -747,34 +1042,42 @@
 
     scrollToBottom();
 
+    // Freeze the meta line at its final value (total steps + total time)
+    stopRunTimer();
+    updateRunMeta();
+
     // Detach refs so subsequent chat LLM calls don't leak "Thinking..." into the finished bubble
     hideThinkingIndicator();
     agentLogBubble = null;
     agentLogSteps = null;
+    agentLogMeta = null;
   }
 
   /* ── Thinking indicator inside agent log ── */
-  var thinkingEl = null;
+  var liveEl = null;
 
-  function showThinkingIndicator() {
-    if (thinkingEl) return;
+  /** Live "what's happening right now" line, pinned to the bottom of the log */
+  function setLiveActivity(text) {
     if (!agentLogSteps) return;
-
-    thinkingEl = document.createElement("div");
-    thinkingEl.className = "agent-step-item";
-    thinkingEl.innerHTML =
-      '<div class="agent-step-dot thinking"></div>' +
-      '<div class="agent-step-text" style="color:var(--text-muted)">Thinking...</div>';
-    agentLogSteps.appendChild(thinkingEl);
+    if (!liveEl || !liveEl.isConnected) {
+      liveEl = document.createElement("div");
+      liveEl.className = "agent-live";
+      liveEl.innerHTML =
+        '<span class="live-dots"><span></span><span></span><span></span></span>' +
+        '<span class="live-text"></span>';
+    }
+    agentLogSteps.appendChild(liveEl); // re-append keeps it below the latest step
+    liveEl.querySelector(".live-text").textContent = text;
     scrollToBottom();
   }
 
-  function hideThinkingIndicator() {
-    if (thinkingEl) {
-      thinkingEl.remove();
-      thinkingEl = null;
-    }
+  function clearLiveActivity() {
+    if (liveEl) { liveEl.remove(); liveEl = null; }
   }
+
+  // Back-compat names used throughout this file
+  function showThinkingIndicator() { setLiveActivity("Thinking…"); }
+  function hideThinkingIndicator() { clearLiveActivity(); }
 
   /* ═══════════════════════════════════════════
    * Chat Send
@@ -785,7 +1088,7 @@
 
     var isPro = chatMode === "pro";
     if (!alreadyEchoed) {
-      addChatMessage("user", text);
+      markIntent(addChatMessage("user", text), "chat");
       goalInput.value = "";
       goalInput.style.height = "";
     }
@@ -827,12 +1130,12 @@
         if (!m) return;
         if (m.type === "CHAT_DELTA") {
           if (isPro) setStatus("thinking", "Thinking...");
-          if (!sa) { chatTyping.classList.remove("visible"); sa = createStreamingAssistant(); }
+          if (!sa) { chatTyping.classList.remove("visible"); sa = createStreamingAssistant(text); }
           acc += (m.delta || "");
           sa.append(acc);
         } else if (m.type === "CHAT_DONE") {
           var content = (m.content != null) ? m.content : acc;
-          if (!sa) sa = createStreamingAssistant();
+          if (!sa) sa = createStreamingAssistant(text);
           sa.finish(content);
 
           currentMode = "chat";
@@ -881,7 +1184,7 @@
     if (!text || isRunning) return;
 
     if (!alreadyEchoed) {
-      addChatMessage("user", text);
+      markIntent(addChatMessage("user", text), "agent");
       goalInput.value = "";
       goalInput.style.height = "";
     }
@@ -926,7 +1229,7 @@
 
     // Echo the user's message immediately so the UI feels responsive while the
     // classifier (which may make an LLM call) runs.
-    addChatMessage("user", text);
+    var userMsgEl = addChatMessage("user", text);
     goalInput.value = "";
     goalInput.style.height = "";
     setStatus("thinking", "Thinking...");
@@ -944,6 +1247,7 @@
     } catch (e) {}
 
     var intent = opts.forceAgent ? "agent" : ((res && res.intent) || "chat");
+    markIntent(userMsgEl, intent); // show how the message was routed
 
     if (intent === "agent") {
       // Always run on the current tab — never open a new one.
@@ -1139,7 +1443,7 @@
 
       if (intent === "chat") {
         // Show the exchange on screen, then use the dedicated flirty voice path.
-        addChatMessage("user", text);
+        markIntent(addChatMessage("user", text), "chat");
         var vr = await sendMsg({ type: "VOICE_CHAT", text: text, tabId: tabId });
         var reply = (vr && vr.success && vr.content) ? vr.content : "";
         if (reply) addChatMessage("assistant", reply);
@@ -1153,7 +1457,7 @@
         }
         lastVoiceGoal = text;       // remembered so narrateDone can log the action
         agentWorking = true;        // mic stays OFF until the task finishes
-        addChatMessage("user", text);
+        markIntent(addChatMessage("user", text), "agent");
         speak("On it!");            // after this, resumeListening → "Working…" (no mic)
         // Always run on the current tab. lastInputWasVoice stays true so the
         // agent-log hooks narrate progress; narrateDone() resets it when done.
@@ -1411,6 +1715,40 @@
     VoiceController.onAgentEnded(); // exit "Working…" + resume mic (guarded)
   }
 
+  /* ── "Working on tab" banner ── */
+  var runTabId = null;
+
+  function showRunBanner(tabId) {
+    if (!runBanner || tabId == null) return;
+    runTabId = tabId;
+    try {
+      chrome.tabs.get(tabId, function(tab) {
+        if (chrome.runtime.lastError || !tab) return;
+        var host = "";
+        try { host = new URL(tab.url).hostname.replace(/^www\./, ""); } catch (e) {}
+        runBannerText.innerHTML = 'Working on <b></b>';
+        runBannerText.querySelector("b").textContent = tab.title ? truncate(tab.title, 44) : (host || "this tab");
+        runBanner.classList.remove("hidden");
+      });
+    } catch (e) {}
+  }
+
+  function hideRunBanner() {
+    runTabId = null;
+    if (runBanner) runBanner.classList.add("hidden");
+  }
+
+  if (runBannerView) runBannerView.addEventListener("click", function() {
+    if (runTabId == null) return;
+    try {
+      chrome.tabs.get(runTabId, function(tab) {
+        if (chrome.runtime.lastError || !tab) return;
+        chrome.tabs.update(runTabId, { active: true });
+        if (tab.windowId != null) chrome.windows.update(tab.windowId, { focused: true });
+      });
+    } catch (e) {}
+  });
+
   /* ── UI helpers ── */
   function updateButtons() {
     if (isRunning) {
@@ -1445,7 +1783,9 @@
     seenLogIds = {};
     agentLogBubble = null;
     agentLogSteps = null;
-    thinkingEl = null;
+    agentLogMeta = null;
+    stopRunTimer();
+    clearLiveActivity();
     agentStepCount = 0;
     lastShownLabel = "";
     isReplaying = false;
@@ -1485,6 +1825,8 @@
       var panel = document.getElementById("cfg-" + p);
       if (panel) panel.classList.toggle("active", p === provider);
     });
+    // Stale test results belong to the previous provider
+    if (testResult) testResult.className = "test-result";
   }
 
   function readProviderFields() {
@@ -1530,9 +1872,31 @@
   }
 
   /* ── Settings ── */
+  var hiddenSitesRow = document.getElementById("hiddenSitesRow");
+  var hiddenSitesCount = document.getElementById("hiddenSitesCount");
+  var hiddenSitesReset = document.getElementById("hiddenSitesReset");
+
+  // Sites where the user hid the floating widget via its × button
+  function refreshHiddenSites() {
+    if (!hiddenSitesRow) return;
+    try {
+      chrome.storage.local.get("waHiddenSites", function(res) {
+        var list = (res && res.waHiddenSites) || [];
+        hiddenSitesRow.classList.toggle("hidden", list.length === 0);
+        if (hiddenSitesCount) hiddenSitesCount.textContent = String(list.length);
+      });
+    } catch (e) {}
+  }
+  if (hiddenSitesReset) hiddenSitesReset.addEventListener("click", function() {
+    try { chrome.storage.local.set({ waHiddenSites: [] }); } catch (e) {}
+    hiddenSitesRow.classList.add("hidden");
+    showToast("Floating assistant restored on all sites");
+  });
+
   function toggleSettings() {
     settingsDrawer.classList.toggle("open");
     settingsBtn.classList.toggle("active");
+    if (settingsDrawer.classList.contains("open")) refreshHiddenSites();
   }
 
   async function saveSettings() {
@@ -1550,6 +1914,48 @@
     loadedProviders = providers;
     updateEmptyState(providers);
     toggleSettings();
+    showToast("Settings saved");
+  }
+
+  /* ── Test connection (uses current, unsaved field values) ── */
+  async function testConnection() {
+    if (!testBtn || !testResult) return;
+    var providers = readProviderFields();
+    var cfg = providers[selectedProvider] || {};
+    testResult.className = "test-result show busy";
+    testResult.textContent = "Testing " + selectedProvider.replace(/_/g, " ") + "…";
+    testBtn.disabled = true;
+    var res = await sendMsg({ type: "TEST_PROVIDER", provider: selectedProvider, cfg: cfg });
+    testBtn.disabled = false;
+    if (res && res.success) {
+      testResult.className = "test-result show ok";
+      testResult.textContent = "✓ Connected — model replied in " + (res.ms != null ? (res.ms / 1000).toFixed(1) + "s" : "time");
+    } else {
+      testResult.className = "test-result show fail";
+      testResult.textContent = "✕ " + ((res && res.error) || "Connection failed. Check endpoint, key and model.");
+    }
+  }
+
+  /* ── Show/hide toggles on API-key fields (added dynamically) ── */
+  function initKeyEyes() {
+    document.querySelectorAll('input.field-input[type="password"]').forEach(function(inp) {
+      if (inp.parentElement && inp.parentElement.classList.contains("key-wrap")) return;
+      var wrap = document.createElement("div");
+      wrap.className = "key-wrap";
+      inp.parentNode.insertBefore(wrap, inp);
+      wrap.appendChild(inp);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "key-eye";
+      btn.title = "Show / hide key";
+      btn.innerHTML = ICON_EYE;
+      btn.addEventListener("click", function() {
+        var show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        btn.innerHTML = show ? ICON_EYE_OFF : ICON_EYE;
+      });
+      wrap.appendChild(btn);
+    });
   }
 
   /* ═══════════════════════════════════════════
@@ -1574,6 +1980,10 @@
         modeChip.classList.remove("hidden");
         stepChip.classList.remove("hidden");
         createAgentLogBubble(status.goal || "");
+        lastStatusStep = status.step || 0;
+        lastStatusMax = status.maxSteps || 20;
+        updateRunMeta();
+        if (status.tabId != null) showRunBanner(status.tabId);
 
         if (status.logs) {
           isReplaying = true;
@@ -1652,13 +2062,26 @@
       setStatus(msg.status, msg.message || "");
       stepChip.textContent = (msg.step || 0) + " / " + (msg.maxSteps || 20);
 
-      if (msg.status === "thinking") {
-        showThinkingIndicator();
+      // Live progress in the agent bubble header + the "working on tab" banner
+      lastStatusStep = msg.step || 0;
+      lastStatusMax = msg.maxSteps || 20;
+      updateRunMeta();
+      if (msg.running && msg.tabId != null && runTabId !== msg.tabId) {
+        showRunBanner(msg.tabId);
       }
+
+      // Live "what's happening now" line at the bottom of the agent log
+      if (msg.status === "capturing") setLiveActivity("Reading the page…");
+      else if (msg.status === "thinking") setLiveActivity("Deciding the next move…");
+      else if (msg.status === "acting") setLiveActivity("Doing it…");
+
       if (msg.status === "done" || msg.status === "error" || msg.status === "stopped" || msg.status === "idle") {
         isRunning = false;
         updateButtons();
         hideThinkingIndicator();
+        stopRunTimer();
+        updateRunMeta();
+        hideRunBanner();
         VoiceController.onAgentEnded(); // exit "Working…" + resume mic (guarded)
       }
     }
@@ -1670,7 +2093,10 @@
       addAgentStep(log);
     }
 
-
+    if (msg.type === "AGENT_VISION_SHOT") {
+      // Buffered like thinking/raw output — attached to the next visible step's detail
+      pendingVisionThumb = msg.thumb || null;
+    }
   });
 
   /* ═══════════════════════════════════════════
@@ -1697,6 +2123,29 @@
   saveBtn.addEventListener("click", saveSettings);
   closeCfgBtn.addEventListener("click", toggleSettings);
   if (noApiSettingsBtn) noApiSettingsBtn.addEventListener("click", toggleSettings);
+  if (testBtn) testBtn.addEventListener("click", testConnection);
+
+  if (advToggle && advBody) {
+    advToggle.addEventListener("click", function() {
+      var open = advBody.classList.toggle("open");
+      advToggle.classList.toggle("open", open);
+      advToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  }
+
+  initKeyEyes();
+
+  // Keyboard access for the provider tab grid (divs, not native buttons)
+  providerTabs.querySelectorAll(".provider-tab").forEach(function(tab) {
+    tab.setAttribute("tabindex", "0");
+    tab.setAttribute("role", "button");
+    tab.addEventListener("keydown", function(e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectProviderTab(tab.getAttribute("data-provider"));
+      }
+    });
+  });
 
   // Ollama Cloud model dropdowns — show/hide custom input
   function setupModelDropdown(selectId, customId) {
@@ -1789,6 +2238,39 @@
       if (!opt) return;
       setChatMode(opt.getAttribute("data-value"));
       closeChatModePopover();
+    });
+
+    // Keyboard: arrows move between options, Enter/Space selects
+    chatModePopover.querySelectorAll(".chat-mode-option").forEach(function(opt) {
+      opt.setAttribute("tabindex", "0");
+    });
+    chatModePopover.addEventListener("keydown", function(e) {
+      var opts = Array.prototype.slice.call(chatModePopover.querySelectorAll(".chat-mode-option"));
+      var idx = opts.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        var next = e.key === "ArrowDown" ? Math.min(idx + 1, opts.length - 1) : Math.max(idx - 1, 0);
+        if (opts[next]) opts[next].focus();
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        var opt = document.activeElement && document.activeElement.closest(".chat-mode-option");
+        if (opt) {
+          setChatMode(opt.getAttribute("data-value"));
+          closeChatModePopover();
+          if (chatModePill) chatModePill.focus();
+        }
+      }
+    });
+  }
+
+  if (chatModePill) {
+    chatModePill.addEventListener("keydown", function(e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        openChatModePopover();
+        var first = chatModePopover && chatModePopover.querySelector(".chat-mode-option");
+        if (first) first.focus();
+      }
     });
   }
 

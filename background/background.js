@@ -261,7 +261,8 @@ const chatState = {
   pageSummary: null,
   messages: [],
   tabId: null,
-  contextUrl: ""   // URL whose page content is baked into messages[0]; refresh when it changes
+  contextUrl: "",  // URL whose page content is baked into messages[0]; refresh when it changes
+  pdfMode: false   // current tab is a PDF — attach a screenshot to every chat turn
 };
 
 // Voice Mode conversation — kept SEPARATE from chatState so the flirty voice
@@ -393,6 +394,82 @@ async function pushHistoryQueue(entry) {
 }
 
 /* ───────────────────────────────────────────
+ * Domain Playbooks — per-site tips injected into the agent prompts.
+ * Replaces hardcoded site notes. Seeded with known behaviors; learns new
+ * tips automatically after runs that needed escalations to succeed.
+ * ─────────────────────────────────────────── */
+
+const PLAYBOOK_KEY = "domainPlaybooks";
+const PLAYBOOK_MAX_TIPS = 4;
+
+// Seed tips (previously hardcoded in the prompt builders).
+const PLAYBOOK_SEEDS = {
+  "youtube.com": [
+    "Comment boxes are two-step: click the placeholder to expand, then type into the revealed input. Never use then_submit on comments or contenteditable boxes — click the post button separately."
+  ]
+};
+
+async function loadPlaybooks() {
+  try {
+    const result = await chrome.storage.local.get(PLAYBOOK_KEY);
+    return { ...PLAYBOOK_SEEDS, ...(result[PLAYBOOK_KEY] || {}) };
+  } catch { return { ...PLAYBOOK_SEEDS }; }
+}
+
+function playbookTipsForUrl(playbooks, url) {
+  if (!playbooks || !url) return [];
+  let host = "";
+  try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { return []; }
+  if (!host) return [];
+  for (const domain of Object.keys(playbooks)) {
+    if (host === domain || host.endsWith("." + domain)) return playbooks[domain] || [];
+  }
+  return [];
+}
+
+async function savePlaybookTip(domain, tip) {
+  if (!domain || !tip) return;
+  const norm = String(tip).trim();
+  if (norm.length < 15 || norm.length > 300) return; // reject junk
+  try {
+    const result = await chrome.storage.local.get(PLAYBOOK_KEY);
+    const stored = result[PLAYBOOK_KEY] || {};
+    const tips = stored[domain] || (PLAYBOOK_SEEDS[domain] ? PLAYBOOK_SEEDS[domain].slice() : []);
+    if (tips.some(t => t.toLowerCase() === norm.toLowerCase())) return;
+    tips.push(norm);
+    stored[domain] = tips.slice(-PLAYBOOK_MAX_TIPS);
+    await chrome.storage.local.set({ [PLAYBOOK_KEY]: stored });
+    broadcastLog({ kind: "system", label: "Playbook Updated", data: { domain, tip: norm } });
+  } catch { /* non-critical */ }
+}
+
+// After a difficult-but-successful run, distill ONE reusable site tip so future
+// runs on this domain go smoother. Fire-and-forget; only runs when the agent
+// needed 2+ vision escalations, so easy runs cost nothing extra.
+async function learnPlaybookTip(goal, finalUrl) {
+  try {
+    if ((agentState._escalations || 0) < 2) return;
+    let host = "";
+    try { host = new URL(finalUrl).hostname.replace(/^www\./, ""); } catch { return; }
+    if (!host) return;
+    const recent = agentState.history.slice(-14).map(summarizeHistoryEntry).join("\n");
+    const msgs = [
+      { role: "system", content: 'You extract ONE short, reusable automation tip about a specific website from an agent action log. The tip must describe site-specific UI behavior that would help future automation (e.g. "the search button is decorative — press Enter to search"), NOT the task itself. Reply with JSON only: {"tip":"<one sentence>"} or {"tip":null} if nothing generalizes.' },
+      { role: "user", content: "Site: " + host + "\nGoal: " + (goal || "").slice(0, 120) + "\nAction log:\n" + recent }
+    ];
+    const res = await callLLM(msgs, agentState.model, "PlaybookLearn", null, { forceJson: false, timeout: 20000 });
+    const raw = (res && res._rawContent) || "";
+    const m = raw.match(/\{[\s\S]*\}/);
+    if (m) {
+      try {
+        const j = JSON.parse(m[0]);
+        if (j && typeof j.tip === "string") await savePlaybookTip(host, j.tip);
+      } catch { /* unparseable — skip */ }
+    }
+  } catch { /* learning is best-effort */ }
+}
+
+/* ───────────────────────────────────────────
  * Config Load / Save
  * ─────────────────────────────────────────── */
 
@@ -497,6 +574,8 @@ function broadcastStatus(status) {
     step: agentState.step,
     maxSteps: agentState.maxSteps,
     running: agentState.running,
+    tabId: agentState.tabId,
+    goal: agentState.goal,
     history: agentState.history.slice(-5)
   }).catch(() => {});
 }
@@ -525,6 +604,68 @@ function isBlockedUrl(url) {
   if (url.includes("chrome.google.com/webstore")) return true;
   if (url.includes("chromewebstore.google.com")) return true;
   return false;
+}
+
+/* ───────────────────────────────────────────
+ * PDF Detection — Chrome's PDF viewer can't run content scripts, so PDFs
+ * run in vision-only mode (screenshot + CDP input, no DOM capture).
+ * ─────────────────────────────────────────── */
+
+function isPdfUrl(url) {
+  return /\.pdf($|[?#])/i.test(url || "");
+}
+
+async function isPdfTab(tabId, url) {
+  if (isPdfUrl(url)) return true;
+  if (!url || isBlockedUrl(url)) return false;
+  // Extension-less PDFs (content-type based): probe the document's contentType.
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => document.contentType || ""
+    });
+    return !!(results && results[0] && results[0].result === "application/pdf");
+  } catch { return false; }
+}
+
+/* ───────────────────────────────────────────
+ * Tab management — the agent can open, switch between, and close tabs.
+ * ─────────────────────────────────────────── */
+
+const TAB_ACTIONS = new Set(["open_tab", "switch_tab", "close_tab"]);
+
+// Compact snapshot of open tabs for the prompts (capped to keep tokens flat).
+async function listOpenTabs(agentTabId) {
+  try {
+    const tabs = await chrome.tabs.query({});
+    return tabs
+      .filter(t => t.id != null)
+      .slice(0, 15)
+      .map(t => {
+        let shortUrl = (t.url || "").slice(0, 45);
+        try {
+          const u = new URL(t.url);
+          shortUrl = u.hostname.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname.slice(0, 28) : "");
+        } catch { /* keep raw slice */ }
+        return {
+          tabId: t.id,
+          title: (t.title || "").slice(0, 50),
+          url: shortUrl,
+          current: t.id === agentTabId,
+          internal: isBlockedUrl(t.url || "") // browser page — closable, not workable
+        };
+      });
+  } catch { return []; }
+}
+
+// Shared prompt block for the open-tabs list (DOM + vision prompts).
+function formatTabsForPrompt(snapshot) {
+  if (!snapshot || snapshot.length === 0) return "";
+  let block = `\n\nOPEN TABS (target with "switch_tab" / "close_tab" using tabId):`;
+  for (const t of snapshot) {
+    block += `\n- tabId ${t.tabId}${t.current ? " (CURRENT — you are working here)" : ""}${t.internal ? " (browser page — can be closed, cannot be worked in)" : ""}: "${t.title}" ${t.url}`;
+  }
+  return block;
 }
 
 async function ensureContentScript(tabId) {
@@ -563,12 +704,36 @@ async function ensureInjectableTab(tabId) {
   // them why, in chat.
   let currentUrl = "";
   try { currentUrl = (await chrome.tabs.get(tabId)).url || ""; } catch {}
+
+  // PDFs can't host content scripts but the agent handles them in vision-only
+  // mode — don't redirect away from them.
+  if (await isPdfTab(tabId, currentUrl)) {
+    broadcastLog({
+      kind: "system", label: "PDF Detected",
+      data: { note: "PDF pages have no scriptable DOM — running in vision-only mode." }
+    });
+    return tabId;
+  }
+
   if (isBlockedUrl(currentUrl)) {
+    // Fresh/blank tabs can't be SCRIPTED but they can be NAVIGATED — steer this
+    // very tab to a workable start page instead of opening yet another tab.
+    const isFreshTab = !currentUrl ||
+      /^(chrome:\/\/newtab|chrome:\/\/new-tab-page|edge:\/\/newtab|brave:\/\/newtab|about:blank)/i.test(currentUrl);
+    if (isFreshTab) {
+      await chrome.tabs.update(tabId, { url: "https://www.google.com" });
+      await waitForTabLoad(tabId, 15000);
+      await sleep(800);
+      const okFresh = await ensureContentScript(tabId);
+      if (okFresh) return tabId;
+      // couldn't script even after navigating — fall through to the new-tab fallback
+    }
+
     let scheme = "this page";
     try { scheme = new URL(currentUrl).protocol.replace(/:$/, "") + "://"; } catch {}
     broadcastLog({
       kind: "system", label: "Notice",
-      data: { text: "This is a browser page (" + scheme + ") that Chrome won't let me automate. I've opened a new tab to run your task there instead." }
+      data: { text: "This is a browser page (" + scheme + ") that I can't work on directly — running your task in a new tab instead." }
     });
     const newTab = await chrome.tabs.create({ url: "https://www.google.com", active: true });
     await waitForTabLoad(newTab.id, 15000);
@@ -792,23 +957,27 @@ async function capturePageState(tabId) {
     const frames = await discoverFrames(tabId);
     const subFrames = frames.filter(f => f.frameId !== 0);
     let capturedFrames = 0, skippedFrames = 0;
-    for (const frame of subFrames) {
-      try {
-        const resp = await Promise.race([
-          sendToTab(tabId, { type: "CAPTURE_STATE", capOverride: cap }, frame.frameId),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Frame timeout")), 2000))
-        ]);
-        if (resp && resp.success && resp.state && resp.state.elements.length > 0) {
-          resp.state.elements.forEach(el => {
-            el.frameId = frame.frameId;
-            el.frameUrl = frame.url;
-            el.id = frame.frameId + ":" + el.id;
-            el.selector = el.selector.replace('[data-agent-id="', `[data-agent-id="${frame.frameId}:`);
-          });
-          state.elements.push(...resp.state.elements);
-          capturedFrames++;
-        } else { skippedFrames++; }
-      } catch { skippedFrames++; }
+    // Capture all sub-frames in parallel — sequential capture cost up to 2s per
+    // frame on frame-heavy pages; now the whole pass is bounded by one timeout.
+    const frameResults = await Promise.allSettled(subFrames.map(frame =>
+      Promise.race([
+        sendToTab(tabId, { type: "CAPTURE_STATE", capOverride: cap }, frame.frameId),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Frame timeout")), 2000))
+      ]).then(resp => ({ frame, resp }))
+    ));
+    for (const fr of frameResults) {
+      if (fr.status !== "fulfilled") { skippedFrames++; continue; }
+      const frame = fr.value.frame, resp = fr.value.resp;
+      if (resp && resp.success && resp.state && resp.state.elements.length > 0) {
+        resp.state.elements.forEach(el => {
+          el.frameId = frame.frameId;
+          el.frameUrl = frame.url;
+          el.id = frame.frameId + ":" + el.id;
+          el.selector = el.selector.replace('[data-agent-id="', `[data-agent-id="${frame.frameId}:`);
+        });
+        state.elements.push(...resp.state.elements);
+        capturedFrames++;
+      } else { skippedFrames++; }
     }
     if (subFrames.length > 0) {
       broadcastLog({ kind: "system", label: "Frames", data: { total: subFrames.length, captured: capturedFrames, skipped: skippedFrames } });
@@ -1097,6 +1266,7 @@ RULES:
 - Date pickers: click input to open calendar, click day. Wrong month? Click prev/next arrow first.
 - "key" presses: Escape=close popups, Tab=move fields, ArrowDown/Up=navigate lists, Enter=confirm.
 - "hover" to open hover-triggered menus. Elements with "hidden": true need hover on parent first.
+- TABS: You can work across browser tabs. For ordinary navigation use "navigate" (same tab). Use "open_tab" ONLY when the current page must stay untouched (e.g. a side-check) — always with a FULL url including https://. "switch_tab" moves your work to an existing tab from the OPEN TABS list — use its exact tabId (a browser tab id, NOT an element id). "close_tab" closes a tab. ONLY close tabs YOU opened (e.g. after finishing a side-check) or tabs the user explicitly asked to close — never close the user's other tabs on your own. Tabs marked "browser page" can be closed but not worked in.
 
 AVAILABLE ACTIONS:
 { "action": "navigate", "url": "<full_url>" }
@@ -1107,6 +1277,9 @@ AVAILABLE ACTIONS:
 { "action": "hover", "id": <element_id>, "description": "<why hovering>" }
 { "action": "scroll", "direction": "<up|down>", "amount": <pixels> }
 { "action": "wait", "ms": <milliseconds>, "reason": "<why waiting>" }
+{ "action": "open_tab", "url": "<full_url>", "description": "<why a separate tab>" }
+{ "action": "switch_tab", "tabId": <tabId_from_OPEN_TABS_list> }
+{ "action": "close_tab", "tabId": <tabId_to_close — omit to close the tab you are on> }
 { "action": "done", "summary": "<a brief, natural reply to the user about what was accomplished — plain conversational prose, written as if you're answering them in chat. 1–3 short sentences. Do NOT use bullet points.>", "remaining": "<what the user still needs to do manually, if anything — omit if fully complete>" }
 { "action": "error", "reason": "<why you cannot proceed>", "completed": "<what you did accomplish before getting stuck>", "manual_steps": "<what the user should do to finish the task>" }
 { "action": "plan", "steps": [action1, action2, action3], "reasoning": "<why these can be batched>" }
@@ -1149,6 +1322,9 @@ ${(() => {
     const omitted = ranked.length - capped.length;
     return omitted > 0 ? json + `\n(${omitted} lower-relevance elements omitted. Scroll or try a different approach if target not listed.)` : json;
   })()}`;
+
+  // Open tabs — enables switch_tab / close_tab targeting by real tabId.
+  user += formatTabsForPrompt(agentState._tabsSnapshot);
 
   // Add recent chat context so the agent can resolve references like "it", "that product", etc.
   if (chatContext && chatContext.length > 0) {
@@ -1196,9 +1372,10 @@ ${(() => {
     user += `\n\n⚠️ The current URL or page title suggests the goal may already be achieved. If so, respond with {"action":"done","summary":"<what was accomplished>"}. Do NOT continue acting if the goal is complete.`;
   }
 
-  // YouTube-specific: comment boxes are two-step
-  if ((pageState.url || "").includes("youtube.com")) {
-    user += `\n\nYOUTUBE NOTE: Comment boxes are two-step — click placeholder to expand, then type into the revealed input. Never use then_submit on comments or contenteditable boxes — click the post button separately.`;
+  // Site playbook: per-domain tips (seeded + learned from past runs on this site)
+  const domainTips = playbookTipsForUrl(agentState.playbooks, pageState.url);
+  if (domainTips.length > 0) {
+    user += `\n\nSITE PLAYBOOK (known behaviors of this site — follow these):\n- ` + domainTips.join("\n- ");
   }
 
   // If starting from google.com on step 1, tell the agent to navigate directly
@@ -1235,6 +1412,7 @@ ${somElements && somElements.length > 100 ? `- Many numbered elements present. S
 - If same coordinates/element clicked 2+ times with no visible change, you're in a loop — try a different element or approach.
 - If truly stuck, use "error".
 - PAYMENTS & PASSWORDS: If you encounter a payment form (credit card, UPI, billing address) or a password / PIN entry field, STOP immediately. Use the "error" action: set "reason" to explain you reached a payment or password step, "completed" to what you accomplished so far, and "manual_steps" to the exact steps the user must take to finish. NEVER fill in payment details or passwords.
+- TABS: You can also manage browser tabs. For ordinary navigation use "navigate" (same tab). "open_tab" opens a NEW tab and continues there — always with a FULL url including https://. "switch_tab" moves your work to an existing tab from the OPEN TABS list — use its exact tabId (a browser tab id, NOT a numbered box). "close_tab" closes a tab. ONLY close tabs YOU opened (e.g. after finishing a side-check) or tabs the user explicitly asked to close.
 - Never return a "selector" field.
 
 SCREENSHOT SIZE: ${screenshotW}px wide × ${screenshotH}px tall
@@ -1249,6 +1427,9 @@ ${hasSoM ? `{ "action": "click", "element": <number>, "description": "<what you 
 { "action": "hover", "x": <pixel_x>, "y": <pixel_y>, "description": "<why hovering>" }
 { "action": "scroll", "direction": "<up|down>", "amount": <pixels> }
 { "action": "navigate", "url": "<full_url>" }
+{ "action": "open_tab", "url": "<full_url>", "description": "<why a separate tab>" }
+{ "action": "switch_tab", "tabId": <tabId_from_OPEN_TABS_list> }
+{ "action": "close_tab", "tabId": <tabId_to_close — omit to close the tab you are on> }
 { "action": "wait", "ms": <milliseconds>, "reason": "<why>" }
 { "action": "done", "summary": "<a brief, natural reply to the user about what was accomplished — plain conversational prose, written as if you're answering them in chat. 1–3 short sentences. Do NOT use bullet points.>", "remaining": "<what the user still needs to do manually, if anything — omit if fully complete>" }
 { "action": "error", "reason": "<why you cannot proceed>", "completed": "<what you did accomplish before getting stuck>", "manual_steps": "<what the user should do to finish the task>" }`;
@@ -1258,6 +1439,15 @@ Current URL: ${pageInfo.url}
 Page Title: ${pageInfo.title}
 Screenshot: ${screenshotW}px × ${screenshotH}px
 Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
+
+  // Site playbook: per-domain tips (seeded + learned from past runs on this site)
+  const visionTips = playbookTipsForUrl(agentState.playbooks, pageInfo.url);
+  if (visionTips.length > 0) {
+    user += `\n\nSITE PLAYBOOK (known behaviors of this site — follow these):\n- ` + visionTips.join("\n- ");
+  }
+
+  // Open tabs — enables switch_tab / close_tab targeting by real tabId.
+  user += formatTabsForPrompt(agentState._tabsSnapshot);
 
   if (hasSoM) {
     user += `\n\nNUMBERED ELEMENTS (boxes drawn on screenshot):\n` + somElements.map((el, i) => {
@@ -1315,12 +1505,20 @@ Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
  * Chat Mode Prompt Builder
  * ─────────────────────────────────────────── */
 
-function buildChatSystemPrompt(summary, historyQueue) {
+function buildChatSystemPrompt(summary, historyQueue, openTabs) {
   let historySection = "";
   if (historyQueue && historyQueue.length > 0) {
     historySection = "\n\nRECENT CONVERSATION HISTORY (for context — the user may reference these):\n" +
       historyQueue.map(function(h) {
         return "- [" + h.type + "] User asked: \"" + h.userInput + "\" → " + h.summary;
+      }).join("\n");
+  }
+
+  let tabsSection = "";
+  if (openTabs && openTabs.length > 0) {
+    tabsSection = "\n\nTHE USER'S OPEN BROWSER TABS (you can reference these; the Agent can switch to, work in, or close them):\n" +
+      openTabs.map(function(t) {
+        return "- " + (t.current ? "[current] " : "") + '"' + t.title + '" (' + t.url + ")";
       }).join("\n");
   }
 
@@ -1331,6 +1529,7 @@ URL: ${summary.url}
 Title: ${summary.title}
 
 ${summary.text}
+${tabsSection}
 ${historySection}
 
 RULES:
@@ -1394,6 +1593,7 @@ const ACTION_KEYWORDS = new Set([
   "connect", "disconnect", "sync", "import", "export", "backup",
   // E-commerce
   "cart", "wishlist", "compare", "review", "rate",
+  
   "apply", "redeem", "claim", "use",
   // Navigation specific
   "back", "next", "previous", "first", "last", "top", "bottom",
@@ -1537,6 +1737,73 @@ async function classifyIntentViaLLM(text) {
     return "agent";
   } catch {
     return "agent"; // default on failure
+  }
+}
+
+/**
+ * Fire a minimal request against a provider config to verify endpoint/key/model.
+ * Used by the Settings "Test" button — takes UNSAVED field values so the user
+ * can validate before saving. Returns { success, error?, ms? }.
+ */
+async function testProviderConfig(provider, cfg) {
+  cfg = cfg || {};
+  const endpoint = (cfg.endpoint || "").replace(/\/$/, "");
+  const apiKey = cfg.apiKey || "";
+  const model = cfg.model || "";
+  if (!endpoint) return { success: false, error: "No endpoint set." };
+  if (!model) return { success: false, error: "No model set." };
+
+  const fmt =
+    (provider === "custom") ? (cfg.apiFormat || "openai") :
+    (provider === "ollama_cloud" || provider === "ollama_local") ? "ollama" :
+    (provider === "claude") ? "claude" :
+    (provider === "gemini") ? "gemini" : "openai";
+
+  const pingText = "Reply with the single word: ok";
+  let url, headers, body;
+  if (fmt === "ollama") {
+    url = endpoint + "/api/chat";
+    headers = { "Content-Type": "application/json" };
+    if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
+    body = JSON.stringify({ model, stream: false, messages: [{ role: "user", content: pingText }], options: { num_predict: 5 } });
+  } else if (fmt === "openai") {
+    url = endpoint + "/v1/chat/completions";
+    headers = { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey };
+    body = JSON.stringify({ model, max_tokens: 5, messages: [{ role: "user", content: pingText }] });
+  } else if (fmt === "claude") {
+    url = endpoint + "/v1/messages";
+    headers = { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
+    body = JSON.stringify({ model, max_tokens: 5, messages: [{ role: "user", content: pingText }] });
+  } else if (fmt === "gemini") {
+    url = endpoint + "/v1beta/models/" + model + ":generateContent";
+    headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
+    body = JSON.stringify({ contents: [{ parts: [{ text: pingText }] }], generationConfig: { maxOutputTokens: 5 } });
+  } else {
+    return { success: false, error: "Unknown API format: " + fmt };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  const t0 = performance.now();
+  try {
+    const resp = await fetch(url, { method: "POST", headers, body, signal: controller.signal });
+    clearTimeout(timer);
+    const ms = Math.round(performance.now() - t0);
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => "");
+      let detail = "";
+      try {
+        const j = JSON.parse(errText);
+        detail = (j.error && (j.error.message || (typeof j.error === "string" ? j.error : ""))) || "";
+      } catch { /* not JSON */ }
+      if (!detail) detail = errText.slice(0, 140);
+      return { success: false, error: "HTTP " + resp.status + (detail ? ": " + detail : ""), ms };
+    }
+    return { success: true, ms };
+  } catch (err) {
+    clearTimeout(timer);
+    if (err.name === "AbortError") return { success: false, error: "Timed out after 15s." };
+    return { success: false, error: err.message };
   }
 }
 
@@ -2389,7 +2656,8 @@ chrome.runtime.onConnect.addListener((port) => {
       }
 
       let screenshot = null;
-      if (mode === "pro" && tabId != null) {
+      // Pro mode attaches a screenshot by choice; PDF mode needs one (no DOM text).
+      if ((mode === "pro" || chatState.pdfMode) && tabId != null) {
         try { screenshot = await captureScreenshot(tabId); } catch { screenshot = null; }
       }
 
@@ -2432,16 +2700,35 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// Reconstruct selector from id for LLM-produced actions
+// LLMs frequently emit scheme-less URLs ("youtube.com") — chrome.tabs.create/update
+// resolve those relative to the extension origin and throw. Prepend https://.
+function normalizeNavUrl(url) {
+  if (!url) return url;
+  const u = String(url).trim();
+  if (/^(https?|file|ftp|chrome|edge|brave|about):/i.test(u)) return u;
+  if (/^[\w-]+(\.[\w-]+)+/.test(u)) return "https://" + u;
+  return u;
+}
+
+// Reconstruct selector from id + normalize URLs for LLM-produced actions
 function resolveActionSelector(action) {
-  if (action && action.id != null && !action.selector) {
+  if (!action) return;
+  // Tab actions take a real browser tabId — models sometimes put it in "id",
+  // which would otherwise collide with the element-id machinery below.
+  if (TAB_ACTIONS.has(action.action)) {
+    if (action.tabId == null && action.id != null) action.tabId = action.id;
+    delete action.id;
+  }
+  if (action.id != null && !action.selector) {
     action.selector = `[data-agent-id="${action.id}"]`;
   }
-  if (action && action.action === "plan" && Array.isArray(action.steps)) {
+  if (action.url) action.url = normalizeNavUrl(action.url);
+  if (action.action === "plan" && Array.isArray(action.steps)) {
     action.steps.forEach(step => {
       if (step.id != null && !step.selector) {
         step.selector = `[data-agent-id="${step.id}"]`;
       }
+      if (step.url) step.url = normalizeNavUrl(step.url);
     });
   }
 }
@@ -2483,8 +2770,10 @@ function checkEscalation(action, result, prevEntry, pageState) {
     return { should: true, reason: "DOM LLM returned unparseable response. Switching to vision. Raw: " + (action._rawContent || "").slice(0, 100) };
   }
 
-  // T1: LLM explicitly confused
-  if (action.action === "error") {
+  // T1: LLM explicitly confused — but a DELIBERATE stop (payment/password wall,
+  // explicit manual steps for the user) is the agent following its safety rules:
+  // let it through so the run terminates gracefully instead of re-asking vision.
+  if (action.action === "error" && !isDeliberateStop(action)) {
     return { should: true, reason: 'DOM LLM gave up: "' + (action.reason || "unknown") + '". Trying vision.' };
   }
 
@@ -2494,7 +2783,8 @@ function checkEscalation(action, result, prevEntry, pageState) {
   }
 
   // T3: Hallucinated id — id doesn't match any known element
-  if (action.id != null && pageState && pageState.elements) {
+  // (tab actions carry a browser tabId, not an element id — exempt)
+  if (action.id != null && !TAB_ACTIONS.has(action.action) && pageState && pageState.elements) {
     const idExists = pageState.elements.some(el => String(el.id) === String(action.id));
     if (!idExists) {
       return { should: true, reason: "LLM used non-existent element id: " + action.id + ". Likely hallucinating. Switching to vision." };
@@ -2514,8 +2804,11 @@ function checkEscalation(action, result, prevEntry, pageState) {
       const sameDir = action.direction && pe.direction === action.direction && action.action === "scroll";
       const sameCoords = pe.mode === "vision" && action.x != null && pe.x != null &&
         Math.abs(action.x - pe.x) < 10 && Math.abs(action.y - pe.y) < 10;
+      // Typing a DIFFERENT value into the same field is legitimate (e.g. a second
+      // search in the same box) — only count "type" as a repeat if the value matches.
+      const typeValOk = action.action !== "type" || pe.value === action.value;
 
-      if (same && (sameSel || sameUrl || sameVal || sameCoords)) {
+      if (same && ((sameSel && typeValOk) || sameUrl || sameVal || (sameCoords && typeValOk))) {
         return { should: true, reason: "Agent repeated: " + action.action + (action.id != null ? " on element #" + action.id : sameCoords ? " at (" + action.x + "," + action.y + ")" : "") + " (matched step " + pe.step + "). Likely stuck. Switching to vision." };
       }
     }
@@ -2532,13 +2825,13 @@ function checkEscalation(action, result, prevEntry, pageState) {
   // T4b: Window-based cycle detection — same action+target appeared 2+ times in last 6 steps.
   // Catches A-B-A oscillation and A-B-C-A-B-A patterns that T4 misses.
   const last6 = agentState.history.slice(-6);
-  const currentKey = action.action + "|" + (action.id != null ? String(action.id) : action.selector || action.url ||
-                     (action.value ? action.value.slice(0, 30) : "") || "");
-  const repeatCount = last6.filter(h => {
-    const k = h.action + "|" + (h.id != null ? String(h.id) : h.selector || h.url ||
-              (h.value ? h.value.slice(0, 30) : "") || "");
-    return k === currentKey;
-  }).length;
+  // For "type", the value is part of the identity — retyping a DIFFERENT value
+  // into the same field (a second search) is not a cycle.
+  const cycleKey = (a) => a.action + "|" +
+    (a.id != null ? String(a.id) : a.selector || a.url || (a.value ? a.value.slice(0, 30) : "") || "") +
+    (a.action === "type" ? "|" + String(a.value || "").slice(0, 30) : "");
+  const currentKey = cycleKey(action);
+  const repeatCount = last6.filter(h => cycleKey(h) === currentKey).length;
   if (repeatCount >= 2 || (repeatCount >= 1 && action.action === "type")) {
     return { should: true, reason: '"' + action.action + '" on same target repeated ' + (repeatCount + 1) + '\u00d7 in last ' + (last6.length + 1) + ' steps \u2014 cycle detected. Switching to vision.' };
   }
@@ -2576,6 +2869,15 @@ function checkEscalation(action, result, prevEntry, pageState) {
   }
 
   return { should: false, reason: "" };
+}
+
+// Deliberate stops (payment/password/OTP walls, explicit manual steps) are the
+// agent obeying its safety rules — they must terminate the run gracefully, not
+// trigger a vision escalation that re-asks the same question three more times.
+function isDeliberateStop(action) {
+  if (!action || action.action !== "error") return false;
+  if (action.manual_steps) return true;
+  return /payment|password|pin\b|card|upi|billing|otp|captcha|2fa|verification code|sign.?in required|log.?in required/i.test(action.reason || "");
 }
 
 function stepFailed(action, result) {
@@ -2871,9 +3173,19 @@ async function dispatchVisionActionCDP(tabId, action) {
       return { success: true, action: "hover", x, y };
     }
     case "scroll": {
-      const pageInfo = await getPageInfo(tabId);
-      const cx = pageInfo.viewportWidth / 2;
-      const cy = pageInfo.viewportHeight / 2;
+      let cx = 400, cy = 300;
+      try {
+        const pageInfo = await getPageInfo(tabId);
+        cx = pageInfo.viewportWidth / 2;
+        cy = pageInfo.viewportHeight / 2;
+      } catch {
+        // No content script (e.g. PDF viewer) — use the tab's own dimensions.
+        try {
+          const tab = await chrome.tabs.get(tabId);
+          cx = (tab.width || 800) / 2;
+          cy = (tab.height || 600) / 2;
+        } catch { /* keep defaults */ }
+      }
       const dir = action.direction || "down";
       const amt = action.amount || 400;
       const deltaY = (dir === "up") ? -amt : (dir === "down") ? amt : 0;
@@ -3014,7 +3326,15 @@ function waitForTabLoad(tabId, timeout) {
  * VISION — single attempt with configurable SoM cap
  * ═══════════════════════════════════════════ */
 
+// HTTP error from a model that can't take image input (e.g. deepseek-chat,
+// grok-3-mini, text-only Ollama models). Retrying is futile — disable vision
+// for the rest of the run and tell the user what to configure.
+function isImageRejectionError(msg) {
+  return /\b(4\d\d|500)\b/.test(msg || "") && /image|vision|multimodal/i.test(msg || "");
+}
+
 async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
+  agentState._escalations = (agentState._escalations || 0) + 1;
   broadcastLog({ kind: "system", label: "Escalating to Vision", data: { reason: reason, visionModel: vm, provider: agentState.provider } });
   broadcastStatus({ status: "capturing", message: "Step " + agentState.step + ": Capturing screenshot…" });
 
@@ -3027,8 +3347,20 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   let pageInfo;
   try { pageInfo = await getPageInfo(tabId); }
   catch (err) {
-    broadcastLog({ kind: "error", label: "Vision Escalation Failed", data: { error: err.message } });
-    return null;
+    // No content script (PDF viewer / unscriptable page) — fall back to the
+    // tab's own metadata so vision-only mode still works.
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      pageInfo = {
+        url: tab.url || "", title: tab.title || "",
+        viewportWidth: tab.width || 1280, viewportHeight: tab.height || 800,
+        scrollY: 0, documentHeight: 0
+      };
+      broadcastLog({ kind: "system", label: "Vision (no content script)", data: { note: "Using tab dimensions for the coordinate space.", w: pageInfo.viewportWidth, h: pageInfo.viewportHeight } });
+    } catch (e2) {
+      broadcastLog({ kind: "error", label: "Vision Escalation Failed", data: { error: err.message } });
+      return null;
+    }
   }
 
   // Downscale screenshot to CSS viewport dimensions so image pixels = CSS pixels.
@@ -3049,10 +3381,12 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
 
   // ── Set-of-Marks: capture in-viewport elements and annotate the screenshot ──
   let somElements = [];
+  let somTotal = 0;
   let visionScreenshot = screenshot;
   try {
     const pageState = await capturePageState(tabId);
     var viewportElements = (pageState.elements || []).filter(el => el.inViewport && el.bounds);
+    somTotal = viewportElements.length;
     somElements = rankElements(viewportElements, goal, cssH).slice(0, somCap);
     if (somElements.length > 0) {
       visionScreenshot = await annotateScreenshot(screenshot, somElements, cssW, cssH);
@@ -3062,6 +3396,19 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
     broadcastLog({ kind: "system", label: "SoM Skipped", data: { error: err.message } });
   }
 
+  // Send a small thumbnail of what the agent sees to the side panel (not stored
+  // in agentState.logs — broadcast only, to keep memory flat).
+  try {
+    const thumbW = 360;
+    const thumbH = Math.max(1, Math.round(cssH * (thumbW / cssW)));
+    const thumb = await downscaleScreenshot(visionScreenshot, thumbW, thumbH);
+    chrome.runtime.sendMessage({ type: "AGENT_VISION_SHOT", thumb: thumb, step: agentState.step }).catch(() => {});
+  } catch { /* thumbnail is best-effort */ }
+
+  // Refresh the open-tabs list — on PDF / sticky-vision paths the DOM tier
+  // (which normally refreshes it) never ran this step.
+  try { agentState._tabsSnapshot = await listOpenTabs(tabId); } catch { agentState._tabsSnapshot = []; }
+
   const msgs = buildVisionPrompt(goal, pageInfo, agentState.history, reason, somElements.length > 0 ? somElements : null);
 
   broadcastStatus({ status: "thinking", message: "Step " + agentState.step + ": Vision model (" + vm + ") analyzing…" });
@@ -3070,6 +3417,14 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   try {
     action = await callLLM(msgs, vm, "Vision", visionScreenshot, { timeout: 125000 });
   } catch (err) {
+    if (isImageRejectionError(err.message)) {
+      agentState._visionUnsupported = true;
+      broadcastLog({
+        kind: "error", label: "Vision Model Rejected Image",
+        data: { error: err.message, note: 'The model "' + vm + '" doesn\'t accept image input. Vision is disabled for the rest of this run — set a vision-capable model in Settings.' }
+      });
+      return null;
+    }
     broadcastLog({ kind: "error", label: "Vision LLM Failed", data: { error: err.message } });
     return null;
   }
@@ -3078,7 +3433,7 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   if (action._parseFailed) {
     broadcastLog({ kind: "warn", label: "Vision Parse Failed, Retrying", data: { raw: action._rawContent } });
     try {
-      action = await callLLM(msgs, vm, "Vision-Retry", visionScreenshot, { timeout: 25000 });
+      action = await callLLM(msgs, vm, "Vision-Retry", visionScreenshot, { timeout: 60000 });
     } catch (retryErr) {
       broadcastLog({ kind: "error", label: "Vision Retry Also Failed", data: { error: retryErr.message } });
       return null;
@@ -3087,6 +3442,12 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   if (!action || action._parseFailed) {
     broadcastLog({ kind: "error", label: "Vision Response Unparseable", data: { raw: action ? action._rawContent : "" } });
     return null;
+  }
+
+  // Browser-level tab actions can't be dispatched as vision input events —
+  // hand them back to the loop, which owns tab re-binding and the debugger.
+  if (TAB_ACTIONS.has(action.action)) {
+    return { action: action, result: null, historyEntry: null, _tabAction: true };
   }
 
   const validErr = validateVisionAction(action, somElements.length > 0);
@@ -3135,7 +3496,9 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   const entry = {
     step: agentState.step, action: action.action,
     result: result.success ? "success" : "failed",
-    mode: "vision"
+    mode: "vision",
+    pageUrl: pageInfo.url,
+    pageTitle: pageInfo.title
   };
   if (action.x != null) { entry.x = action.x; entry.y = action.y; }
   if (action.description) entry.description = action.description;
@@ -3150,7 +3513,7 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   if (result.clickedTag) entry.clickedTag = result.clickedTag;
   if (result.clickedText) entry.clickedText = result.clickedText;
 
-  return { action: action, result: result, historyEntry: entry };
+  return { action: action, result: result, historyEntry: entry, somUsed: somElements.length, somTotal: somTotal };
 }
 
 /* ═══════════════════════════════════════════
@@ -3163,9 +3526,33 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
 // Throws if a normal page's content can't be captured.
 async function buildChatContextForTab(tabId) {
   let tabUrl = "";
-  try { tabUrl = (await chrome.tabs.get(tabId)).url || ""; } catch {}
+  let tabTitle = "";
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    tabUrl = tab.url || "";
+    tabTitle = tab.title || "";
+  } catch {}
 
   const historyQueue = await loadHistoryQueue();
+  const openTabs = await listOpenTabs(tabId);
+
+  // PDF — no extractable DOM text; chat runs on screenshots of the visible page.
+  if (await isPdfTab(tabId, tabUrl)) {
+    const summary = {
+      url: tabUrl,
+      title: tabTitle || "PDF document",
+      text: "(This page is a PDF document. Its text cannot be extracted directly — instead, a screenshot of the currently visible part is attached to each user message. Answer from the screenshot. If the user asks about a part that isn't visible, ask them to scroll to it and ask again.)"
+    };
+    return {
+      systemPrompt: buildChatSystemPrompt(summary, historyQueue, openTabs),
+      summary,
+      tabUrl,
+      pageTitle: summary.title,
+      pageUrl: tabUrl,
+      preview: "PDF document — answering from screenshots",
+      pdfMode: true
+    };
+  }
 
   // Chrome-restricted page — chat works without page context.
   if (isBlockedUrl(tabUrl)) {
@@ -3199,7 +3586,7 @@ async function buildChatContextForTab(tabId) {
     }
   }
 
-  const systemPrompt = buildChatSystemPrompt(summary, historyQueue);
+  const systemPrompt = buildChatSystemPrompt(summary, historyQueue, openTabs);
   return {
     systemPrompt,
     summary,
@@ -3221,6 +3608,7 @@ async function initChat(tabId) {
     const ctx = await buildChatContextForTab(tabId);
     chatState.pageSummary = ctx.summary;
     chatState.contextUrl = ctx.tabUrl;
+    chatState.pdfMode = !!ctx.pdfMode;
     chatState.messages = [{ role: "system", content: ctx.systemPrompt }];
     return { success: true, pageTitle: ctx.pageTitle, pageUrl: ctx.pageUrl, preview: ctx.preview };
   } catch (err) {
@@ -3243,6 +3631,7 @@ async function refreshChatContextIfChanged(tabId) {
     const ctx = await buildChatContextForTab(tabId);
     chatState.pageSummary = ctx.summary;
     chatState.contextUrl = ctx.tabUrl;
+    chatState.pdfMode = !!ctx.pdfMode;
     chatState.tabId = tabId;
     const sysMsg = { role: "system", content: ctx.systemPrompt };
     if (chatState.messages.length > 0 && chatState.messages[0].role === "system") {
@@ -3291,6 +3680,7 @@ function endChat() {
   chatState.messages = [];
   chatState.tabId = null;
   chatState.contextUrl = "";
+  chatState.pdfMode = false;
 }
 
 function resetAllState() {
@@ -3366,6 +3756,13 @@ async function runAgentLoop(goal, tabId) {
   agentState.lastThinking = "";
   agentState.logs = [];
   agentState.aborted = false;
+  agentState.openedTabs = [];      // tabs the agent created (safe to close)
+  agentState._tabStack = [];       // tabs we switched away from (to return after close_tab)
+  agentState._tabsSnapshot = [];   // open-tabs list shown in the prompt
+  agentState._visionStreak = 0;    // consecutive steps resolved by vision
+  agentState._escalations = 0;     // vision escalations this run (gates playbook learning)
+  agentState._visionUnsupported = false; // set when the model rejects image input
+  agentState.playbooks = await loadPlaybooks();
   const startTime = Date.now();
 
   // Load chat context so agent can resolve references like "it", "that product"
@@ -3406,6 +3803,75 @@ async function runAgentLoop(goal, tabId) {
     if (debuggerAvailable) {
       await enableNetworkTracking();
       broadcastLog({ kind: "system", label: "Debugger Attached", data: { tabId, note: "CDP trusted events + network tracking enabled" } });
+    }
+
+    // ── Helper: browser-level tab actions (open / switch / close) ──
+    // Mutates the loop's working tabId and re-binds the debugger to it.
+    async function rebindToTab(newTabId) {
+      tabId = newTabId;
+      agentState.tabId = newTabId;
+      const dbg = await attachDebugger(newTabId);
+      if (dbg) await enableNetworkTracking();
+    }
+
+    async function executeTabAction(act) {
+      if (act.action === "open_tab") {
+        if (!act.url) return { success: false, error: "open_tab needs a url." };
+        try {
+          const newTab = await chrome.tabs.create({ url: act.url, active: true });
+          await waitForTabLoad(newTab.id, 15000);
+          agentState.openedTabs.push(newTab.id);
+          agentState._tabStack.push(tabId);
+          await rebindToTab(newTab.id);
+          return { success: true, stateAfter: { openedTabId: newTab.id, url: act.url } };
+        } catch (err) { return { success: false, error: err.message }; }
+      }
+
+      if (act.action === "switch_tab") {
+        const target = parseInt(act.tabId, 10);
+        if (isNaN(target)) return { success: false, error: "switch_tab needs a numeric tabId from the OPEN TABS list." };
+        try {
+          const tab = await chrome.tabs.get(target);
+          if (isBlockedUrl(tab.url || "") && !(await isPdfTab(target, tab.url || ""))) {
+            return { success: false, error: "That tab is a browser-internal page I can't work on." };
+          }
+          await chrome.tabs.update(target, { active: true });
+          agentState._tabStack.push(tabId);
+          await rebindToTab(target);
+          return { success: true, stateAfter: { switchedToTabId: target, url: (tab.url || "").slice(0, 100) } };
+        } catch (err) { return { success: false, error: "Could not switch: " + err.message }; }
+      }
+
+      if (act.action === "close_tab") {
+        let target = act.tabId != null ? parseInt(act.tabId, 10) : tabId;
+        if (isNaN(target)) target = tabId;
+        try {
+          const all = await chrome.tabs.query({});
+          if (all.length <= 1) return { success: false, error: "Won't close the last remaining tab." };
+          const closingCurrent = target === tabId;
+          if (closingCurrent) await detachDebugger(); // debugger dies with the tab anyway — detach cleanly
+          await chrome.tabs.remove(target);
+          agentState.openedTabs = agentState.openedTabs.filter(id => id !== target);
+          if (closingCurrent) {
+            // Return to the most recent still-open tab we worked in.
+            let prev = null;
+            while (agentState._tabStack.length > 0 && prev == null) {
+              const cand = agentState._tabStack.pop();
+              try { await chrome.tabs.get(cand); prev = cand; } catch { /* that tab is gone */ }
+            }
+            if (prev == null) {
+              const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+              prev = active ? active.id : null;
+            }
+            if (prev == null) return { success: false, error: "Closed the tab but found no tab to continue on." };
+            await chrome.tabs.update(prev, { active: true });
+            await rebindToTab(prev);
+          }
+          return { success: true, stateAfter: { closedTabId: target, nowOnTabId: tabId } };
+        } catch (err) { return { success: false, error: err.message }; }
+      }
+
+      return { success: false, error: "Unknown tab action: " + act.action };
     }
 
     // ── Helper: attach element hints for selector-based actions ──
@@ -3460,17 +3926,27 @@ async function runAgentLoop(goal, tabId) {
 
     // ── Helper: handle successful tier result ──
     async function handleTierSuccess(tr) {
-      // Push history
+      // Push history (single owner — call sites must NOT push the entry themselves)
       if (tr.historyEntry) {
         agentState.history.push(tr.historyEntry);
       } else if (tr.action && tr.result) {
         agentState.history.push(buildDOMHistoryEntry(tr.action, tr.result, tr.pageState));
       }
+      // Sticky-vision bookkeeping: consecutive vision successes let later steps
+      // skip the DOM tier on pages where DOM keeps failing.
+      agentState._visionStreak = tr._isVision ? (agentState._visionStreak || 0) + 1 : 0;
       // Terminal: done
       if (tr.action.action === "done") {
         broadcastLog({ kind: "system", label: "Goal Achieved", data: { summary: tr.action.summary } });
         pushHistoryQueue({ type: "agent", userInput: goal, summary: tr.action.summary || "Task completed" });
         broadcastStatus({ status: "done", message: tr.action.summary || "Goal achieved!" });
+        // Difficult run that still succeeded → distill a site tip (fire-and-forget)
+        (async () => {
+          try {
+            const doneUrl = (tr.pageState && tr.pageState.url) || (await chrome.tabs.get(agentState.tabId)).url || "";
+            learnPlaybookTip(goal, doneUrl);
+          } catch { /* best-effort */ }
+        })();
         return "done";
       }
       // Terminal: error
@@ -3503,6 +3979,7 @@ async function runAgentLoop(goal, tabId) {
         // 4. SPA navigation check — re-inject content script if needed
         if (agentState._spaNavigated) {
           agentState._spaNavigated = false;
+          agentState._visionStreak = 0; // page content changed — DOM deserves a fresh probe
           await sleep(300);
           await ensureContentScript(tabId);
         }
@@ -3519,9 +3996,50 @@ async function runAgentLoop(goal, tabId) {
         broadcastLog({ kind: "system", label: "Goal Achieved (Vision)", data: { summary: vResult.action.summary } });
         pushHistoryQueue({ type: "agent", userInput: goal, summary: vResult.action.summary || "Task completed" });
         broadcastStatus({ status: "done", message: vResult.action.summary || "Done!" });
+        // Difficult run that still succeeded → distill a site tip (fire-and-forget)
+        (async () => {
+          try {
+            const doneUrl = (vResult.historyEntry && vResult.historyEntry.pageUrl) || (await chrome.tabs.get(agentState.tabId)).url || "";
+            learnPlaybookTip(goal, doneUrl);
+          } catch { /* best-effort */ }
+        })();
+        return true;
+      }
+      // Deliberate stop from the vision model — terminate gracefully instead of
+      // cascading through the remaining tiers with the same question.
+      if (vResult && vResult.action && isDeliberateStop(vResult.action)) {
+        if (vResult.historyEntry) agentState.history.push(vResult.historyEntry);
+        broadcastLog({ kind: "system", label: "Stopped — Needs You", data: { reason: vResult.action.reason, manual_steps: vResult.action.manual_steps || "" } });
+        gracefulStop(goal, vResult.action.reason || "Stopped at a step that needs your input (payment/password).");
         return true;
       }
       return false;
+    }
+
+    // ── Helper: a vision tier returned a browser-level tab action ──
+    // Executes it via the same tab executor the DOM tier uses, records history,
+    // and resets the vision streak (the tab context just changed). The caller
+    // must `continue` the loop afterwards.
+    async function handleVisionTabAction(v, pageUrl) {
+      const act = v.action;
+      broadcastStatus({ status: "acting", message: "Step " + agentState.step + ": " + act.action });
+      const tabResult = await executeTabAction(act);
+      broadcastLog({ kind: "execution", label: "Executed: " + act.action, data: { action: act, result: tabResult, mode: "vision" } });
+      const entry = {
+        step: agentState.step,
+        action: act.action,
+        result: tabResult.success ? "success" : "failed",
+        mode: "tab",
+        pageUrl: pageUrl
+      };
+      if (act.url) entry.url = act.url;
+      if (act.tabId != null) entry.tabTarget = act.tabId;
+      if (act.description) entry.description = act.description;
+      if (tabResult.stateAfter) entry.stateAfter = tabResult.stateAfter;
+      if (tabResult.error) entry.error = tabResult.error;
+      agentState.history.push(entry);
+      agentState._visionStreak = 0; // new tab context — DOM tier gets a fresh chance
+      await sleep(600);
     }
 
     while (agentState.step < agentState.maxSteps && !agentState.aborted) {
@@ -3534,23 +4052,43 @@ async function runAgentLoop(goal, tabId) {
       }
 
       const prev = agentState.history.length > 0 ? agentState.history[agentState.history.length - 1] : null;
-      const vm = (agentState.visionModel || "").trim();
+      const vm = agentState._visionUnsupported ? "" : (agentState.visionModel || "").trim();
       let tierResult = null;
       let failReason = "";
       let shouldBreak = false;
 
+      // ── Page-mode checks: PDFs are vision-only; pages where the last 2+ steps
+      // needed vision skip the DOM tier (sticky vision, re-probed every 4th step). ──
+      let curUrl = "";
+      try { curUrl = (await chrome.tabs.get(tabId)).url || ""; } catch {}
+      const pdfMode = await isPdfTab(tabId, curUrl);
+      let skipDom = false;
+      if (pdfMode) {
+        failReason = "PDF document — no scriptable DOM, vision-only mode.";
+      } else if (vm && (agentState._visionStreak || 0) >= 2) {
+        const prevUrl = prev && prev.pageUrl;
+        if (prevUrl && prevUrl !== curUrl) {
+          agentState._visionStreak = 0; // new page — give the DOM tier a fresh chance
+        } else if (agentState.step % 4 !== 0) {
+          skipDom = true;
+          failReason = "Sticky vision: last " + agentState._visionStreak + " steps needed vision on this page.";
+          broadcastLog({ kind: "system", label: "Sticky Vision", data: { streak: agentState._visionStreak, note: "Skipping the DOM tier — re-probes every 4th step." } });
+        }
+      }
+
       /* ═══════════════════════════════════════════
        * TIER 1: DOM (300 elements)
        * ═══════════════════════════════════════════ */
-      broadcastStatus({ status: "capturing", message: "Step " + agentState.step + ": Capturing page…" });
-
       let pageState;
-      try {
-        pageState = await capturePageState(tabId);
-      } catch (err) {
-        await sleep(2000);
-        try { pageState = await capturePageState(tabId); }
-        catch (e2) { failReason = "Capture failed: " + e2.message; }
+      if (!pdfMode && !skipDom) {
+        broadcastStatus({ status: "capturing", message: "Step " + agentState.step + ": Capturing page…" });
+        try {
+          pageState = await capturePageState(tabId);
+        } catch (err) {
+          await sleep(2000);
+          try { pageState = await capturePageState(tabId); }
+          catch (e2) { failReason = "Capture failed: " + e2.message; }
+        }
       }
 
       if (pageState) {
@@ -3568,6 +4106,7 @@ async function runAgentLoop(goal, tabId) {
       if (pageState && pageState.elements.length > 0) {
         // DOM LLM call
         broadcastStatus({ status: "thinking", message: "Step " + agentState.step + ": LLM deciding…" });
+        try { agentState._tabsSnapshot = await listOpenTabs(tabId); } catch { agentState._tabsSnapshot = []; }
         let action;
         try {
           const msgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
@@ -3642,6 +4181,20 @@ async function runAgentLoop(goal, tabId) {
             // Execute DOM action
             broadcastStatus({ status: "acting", message: "Step " + agentState.step + ": " + action.action });
 
+            // Browser-level tab actions (open / switch / close) — handled here, not
+            // by the DOM dispatcher, because they re-bind the working tab.
+            if (TAB_ACTIONS.has(action.action)) {
+              const tabResult = await executeTabAction(action);
+              broadcastLog({ kind: "execution", label: "Executed: " + action.action, data: { action: action, result: tabResult } });
+              const tabEntry = buildDOMHistoryEntry(action, tabResult, pageState);
+              tabEntry.mode = "tab";
+              if (action.tabId != null) tabEntry.tabTarget = action.tabId;
+              agentState.history.push(tabEntry);
+              agentState._visionStreak = 0; // new tab context — DOM tier gets a fresh chance
+              await sleep(600);
+              continue; // success or not, next step re-captures the (possibly new) working tab
+            }
+
             // Multi-step plan execution
             if (action.action === "plan" && Array.isArray(action.steps) && action.steps.length > 0) {
               const planSteps = action.steps.slice(0, 3);
@@ -3650,7 +4203,8 @@ async function runAgentLoop(goal, tabId) {
               for (let pi = 0; pi < planSteps.length; pi++) {
                 if (agentState.aborted) break;
                 const pa = planSteps[pi];
-                if (!pa.action || pa.action === "plan" || pa.action === "done" || pa.action === "error") break;
+                // Tab actions re-bind the working tab — they must run as single steps, not in plans.
+                if (!pa.action || pa.action === "plan" || pa.action === "done" || pa.action === "error" || TAB_ACTIONS.has(pa.action)) break;
 
                 broadcastStatus({ status: "acting", message: "Step " + agentState.step + " (plan " + (pi + 1) + "/" + planSteps.length + "): " + pa.action });
                 attachHints(pa, pageState);
@@ -3681,15 +4235,20 @@ async function runAgentLoop(goal, tabId) {
 
               broadcastLog({ kind: "execution", label: "Executed: " + action.action, data: { action: action, result: result } });
 
-              // Post-execution escalation check
-              const postCheck = checkEscalation(action, result, prev, pageState);
-              if (postCheck.should) {
-                failReason = postCheck.reason;
-                broadcastLog({ kind: "system", label: "Escalation (Post-Exec)", data: { trigger: postCheck.reason, failedAction: action } });
-              } else if (!stepFailed(action, result)) {
-                tierResult = { action: action, result: result, pageState: pageState };
+              // Deliberate stop (payment/password wall) — terminal, never an escalation
+              if (isDeliberateStop(action)) {
+                tierResult = { action: action, result: result || { success: true }, pageState: pageState };
               } else {
-                failReason = (result && result.error) || "DOM action failed";
+                // Post-execution escalation check
+                const postCheck = checkEscalation(action, result, prev, pageState);
+                if (postCheck.should) {
+                  failReason = postCheck.reason;
+                  broadcastLog({ kind: "system", label: "Escalation (Post-Exec)", data: { trigger: postCheck.reason, failedAction: action } });
+                } else if (!stepFailed(action, result)) {
+                  tierResult = { action: action, result: result, pageState: pageState };
+                } else {
+                  failReason = (result && result.error) || "DOM action failed";
+                }
               }
             }
           }
@@ -3709,10 +4268,14 @@ async function runAgentLoop(goal, tabId) {
 
       /* ═══════════════════════════════════════════
        * TIER 2: Vision + 80 SoM elements
+       * (skipped for PDFs — no DOM to annotate, raw vision handles them)
        * ═══════════════════════════════════════════ */
-      if (vm) {
+      let v80Meta = null;
+      if (vm && !pdfMode) {
         broadcastLog({ kind: "system", label: "Escalation → Vision (80)", data: { reason: failReason } });
         const v80 = await _attemptVisionOnce(tabId, goal, failReason, vm, 80);
+        if (v80 && v80._tabAction) { await handleVisionTabAction(v80, curUrl); continue; }
+        if (v80) v80Meta = { somUsed: v80.somUsed || 0, somTotal: v80.somTotal || 0 };
         if (handleVisionDone(v80)) { shouldBreak = true; }
         else if (v80 && !stepFailed(v80.action, v80.result)) {
           tierResult = v80;
@@ -3724,7 +4287,6 @@ async function runAgentLoop(goal, tabId) {
       }
 
       if (tierResult && tierResult._isVision) {
-        agentState.history.push(tierResult.historyEntry);
         const outcome = await handleTierSuccess(tierResult);
         if (outcome === "done" || outcome === "error") { shouldBreak = true; }
         if (!shouldBreak) continue;
@@ -3733,11 +4295,18 @@ async function runAgentLoop(goal, tabId) {
 
       /* ═══════════════════════════════════════════
        * TIER 3: Vision + 160 SoM elements
+       * (skipped when tier 2 already annotated every in-viewport element —
+       *  a bigger Set-of-Marks would show the model nothing new)
        * ═══════════════════════════════════════════ */
-      if (vm) {
+      const somExhausted = v80Meta && v80Meta.somTotal > 0 && v80Meta.somUsed >= v80Meta.somTotal;
+      if (vm && !pdfMode && somExhausted) {
+        broadcastLog({ kind: "system", label: "Tier Skip", data: { note: "All " + v80Meta.somTotal + " viewport elements were already annotated in the 80-element pass — skipping the 160-element pass." } });
+      }
+      if (vm && !pdfMode && !somExhausted) {
         await sleep(1000);
         broadcastLog({ kind: "system", label: "Escalation → Vision (160)", data: { reason: failReason } });
         const v160 = await _attemptVisionOnce(tabId, goal, failReason, vm, 160);
+        if (v160 && v160._tabAction) { await handleVisionTabAction(v160, curUrl); continue; }
         if (handleVisionDone(v160)) { shouldBreak = true; }
         else if (v160 && !stepFailed(v160.action, v160.result)) {
           tierResult = v160;
@@ -3749,7 +4318,6 @@ async function runAgentLoop(goal, tabId) {
       }
 
       if (tierResult && tierResult._isVision) {
-        agentState.history.push(tierResult.historyEntry);
         const outcome = await handleTierSuccess(tierResult);
         if (outcome === "done" || outcome === "error") { shouldBreak = true; }
         if (!shouldBreak) continue;
@@ -3760,9 +4328,10 @@ async function runAgentLoop(goal, tabId) {
        * TIER 4: Raw screenshot + x/y coordinates (no SoM)
        * ═══════════════════════════════════════════ */
       if (vm) {
-        await sleep(1000);
+        if (!pdfMode) await sleep(1000);
         broadcastLog({ kind: "system", label: "Escalation → Raw Coordinates", data: { reason: failReason } });
         const vRaw = await _attemptVisionOnce(tabId, goal, failReason, vm, 0);
+        if (vRaw && vRaw._tabAction) { await handleVisionTabAction(vRaw, curUrl); continue; }
         if (handleVisionDone(vRaw)) { shouldBreak = true; }
         else if (vRaw && !stepFailed(vRaw.action, vRaw.result)) {
           tierResult = vRaw;
@@ -3774,7 +4343,6 @@ async function runAgentLoop(goal, tabId) {
       }
 
       if (tierResult && tierResult._isVision) {
-        agentState.history.push(tierResult.historyEntry);
         const outcome = await handleTierSuccess(tierResult);
         if (outcome === "done" || outcome === "error") { shouldBreak = true; }
         if (!shouldBreak) continue;
@@ -3784,7 +4352,13 @@ async function runAgentLoop(goal, tabId) {
       /* ═══════════════════════════════════════════
        * ALL TIERS FAILED → STOP
        * ═══════════════════════════════════════════ */
-      gracefulStop(goal, "All tiers exhausted at step " + agentState.step + ". " + failReason);
+      let exhaustedMsg = "All tiers exhausted at step " + agentState.step + ". " + failReason;
+      if (agentState._visionUnsupported) {
+        exhaustedMsg += " Note: your model doesn't accept screenshots — set a vision-capable model in Settings to unlock the vision fallback.";
+      } else if (!vm) {
+        exhaustedMsg += " Note: no vision model is configured — set one in Settings so I can fall back to screenshots on pages like this.";
+      }
+      gracefulStop(goal, exhaustedMsg);
       break;
     }
 
@@ -3826,7 +4400,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       loadConfig().then(async () => {
         if (wantsBg) {
           try {
-            const newTab = await chrome.tabs.create({ url: "https://www.google.com", active: true });
+            // active:false — the user explicitly asked not to be switched away.
+            // captureScreenshot() briefly activates the tab only when vision needs a shot.
+            const newTab = await chrome.tabs.create({ url: "https://www.google.com", active: false });
             broadcastLog({
               kind: "system",
               label: "New Tab Created",
@@ -3853,9 +4429,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({
         running: agentState.running, step: agentState.step,
         maxSteps: agentState.maxSteps, goal: agentState.goal,
+        tabId: agentState.tabId,
         history: agentState.history.slice(-5), logs: agentState.logs,
         chatActive: chatState.active
       }); return true;
+    }
+    case "TEST_PROVIDER": {
+      (async () => {
+        try { sendResponse(await testProviderConfig(msg.provider, msg.cfg)); }
+        catch (err) { sendResponse({ success: false, error: err.message }); }
+      })();
+      return true;
     }
     case "SAVE_CONFIG": {
       saveConfig(msg.config).then(() => sendResponse({ success: true })); return true;
@@ -3928,11 +4512,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
 
           let screenshotBase64 = null;
-          if (mode === "pro" && tabId != null) {
+          // Pro mode attaches a screenshot by choice; PDF mode needs one (no DOM text).
+          if ((mode === "pro" || chatState.pdfMode) && tabId != null) {
             try {
               screenshotBase64 = await captureScreenshot(tabId);
             } catch (err) {
-              console.warn("[Chat] Pro screenshot capture failed:", err.message);
+              console.warn("[Chat] Screenshot capture failed:", err.message);
             }
           }
 
