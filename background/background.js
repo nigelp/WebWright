@@ -393,80 +393,103 @@ async function pushHistoryQueue(entry) {
   await chrome.storage.local.set({ [HISTORY_QUEUE_KEY]: trimmed });
 }
 
+/* Domain playbooks were removed: LLM-distilled site tips proved unreliable and,
+   once stored, polluted every future prompt on that domain. The FACTUAL per-site
+   memory below (signature-matched "familiar" elements) remains. One-time cleanup
+   of any previously stored tips: */
+try { chrome.storage.local.remove("domainPlaybooks"); } catch { /* fine */ }
+
+function hostOfUrl(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; }
+}
+
 /* ───────────────────────────────────────────
- * Domain Playbooks — per-site tips injected into the agent prompts.
- * Replaces hardcoded site notes. Seeded with known behaviors; learns new
- * tips automatically after runs that needed escalations to succeed.
+ * Site Signature Memory — remembers WHICH elements worked on a domain
+ * (stable signatures, not session-specific selectors) and marks matching
+ * elements as "familiar" in future prompts so the model prefers them.
  * ─────────────────────────────────────────── */
 
-const PLAYBOOK_KEY = "domainPlaybooks";
-const PLAYBOOK_MAX_TIPS = 4;
+const SITESIG_KEY = "siteSignatures";
+const SITESIG_CLICK_CAP = 5;
 
-// Seed tips (previously hardcoded in the prompt builders).
-const PLAYBOOK_SEEDS = {
-  "youtube.com": [
-    "Comment boxes are two-step: click the placeholder to expand, then type into the revealed input. Never use then_submit on comments or contenteditable boxes — click the post button separately."
-  ]
-};
-
-async function loadPlaybooks() {
-  try {
-    const result = await chrome.storage.local.get(PLAYBOOK_KEY);
-    return { ...PLAYBOOK_SEEDS, ...(result[PLAYBOOK_KEY] || {}) };
-  } catch { return { ...PLAYBOOK_SEEDS }; }
+function sigOfHints(h) {
+  if (!h) return null;
+  const sig = {};
+  if (h.tag) sig.tag = String(h.tag).toUpperCase();
+  if (h.htmlId) sig.htmlId = h.htmlId;
+  if (h.name) sig.name = h.name;
+  if (h.placeholder) sig.placeholder = h.placeholder;
+  if (h.ariaLabel) sig.ariaLabel = h.ariaLabel;
+  if (h.text) sig.text = String(h.text).slice(0, 60);
+  return (sig.htmlId || sig.name || sig.placeholder || sig.ariaLabel || sig.text) ? sig : null;
 }
 
-function playbookTipsForUrl(playbooks, url) {
-  if (!playbooks || !url) return [];
-  let host = "";
-  try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { return []; }
-  if (!host) return [];
-  for (const domain of Object.keys(playbooks)) {
-    if (host === domain || host.endsWith("." + domain)) return playbooks[domain] || [];
-  }
-  return [];
+function sigMatchesElement(sig, el) {
+  if (!sig || !el) return false;
+  if (sig.htmlId && el.htmlId) return sig.htmlId === el.htmlId;
+  if (sig.name && el.name) return sig.name === el.name && (!sig.tag || sig.tag === String(el.tag || "").toUpperCase());
+  if (sig.placeholder && el.placeholder) return sig.placeholder === el.placeholder;
+  if (sig.ariaLabel && el.ariaLabel) return sig.ariaLabel === el.ariaLabel;
+  if (sig.text && el.text) return sig.text === String(el.text).slice(0, 60) && sig.tag === String(el.tag || "").toUpperCase();
+  return false;
 }
 
-async function savePlaybookTip(domain, tip) {
-  if (!domain || !tip) return;
-  const norm = String(tip).trim();
-  if (norm.length < 15 || norm.length > 300) return; // reject junk
+async function loadSiteSigs(host) {
+  if (!host) return null;
   try {
-    const result = await chrome.storage.local.get(PLAYBOOK_KEY);
-    const stored = result[PLAYBOOK_KEY] || {};
-    const tips = stored[domain] || (PLAYBOOK_SEEDS[domain] ? PLAYBOOK_SEEDS[domain].slice() : []);
-    if (tips.some(t => t.toLowerCase() === norm.toLowerCase())) return;
-    tips.push(norm);
-    stored[domain] = tips.slice(-PLAYBOOK_MAX_TIPS);
-    await chrome.storage.local.set({ [PLAYBOOK_KEY]: stored });
-    broadcastLog({ kind: "system", label: "Playbook Updated", data: { domain, tip: norm } });
-  } catch { /* non-critical */ }
+    const res = await chrome.storage.local.get(SITESIG_KEY);
+    return (res[SITESIG_KEY] || {})[host] || null;
+  } catch { return null; }
 }
 
-// After a difficult-but-successful run, distill ONE reusable site tip so future
-// runs on this domain go smoother. Fire-and-forget; only runs when the agent
-// needed 2+ vision escalations, so easy runs cost nothing extra.
-async function learnPlaybookTip(goal, finalUrl) {
+async function saveSiteSig(host, kind, entry) {
+  if (!host || !entry) return;
   try {
-    if ((agentState._escalations || 0) < 2) return;
-    let host = "";
-    try { host = new URL(finalUrl).hostname.replace(/^www\./, ""); } catch { return; }
-    if (!host) return;
-    const recent = agentState.history.slice(-14).map(summarizeHistoryEntry).join("\n");
-    const msgs = [
-      { role: "system", content: 'You extract ONE short, reusable automation tip about a specific website from an agent action log. The tip must describe site-specific UI behavior that would help future automation (e.g. "the search button is decorative — press Enter to search"), NOT the task itself. Reply with JSON only: {"tip":"<one sentence>"} or {"tip":null} if nothing generalizes.' },
-      { role: "user", content: "Site: " + host + "\nGoal: " + (goal || "").slice(0, 120) + "\nAction log:\n" + recent }
-    ];
-    const res = await callLLM(msgs, agentState.model, "PlaybookLearn", null, { forceJson: false, timeout: 20000 });
-    const raw = (res && res._rawContent) || "";
-    const m = raw.match(/\{[\s\S]*\}/);
-    if (m) {
-      try {
-        const j = JSON.parse(m[0]);
-        if (j && typeof j.tip === "string") await savePlaybookTip(host, j.tip);
-      } catch { /* unparseable — skip */ }
+    const res = await chrome.storage.local.get(SITESIG_KEY);
+    const all = res[SITESIG_KEY] || {};
+    const site = all[host] || {};
+    if (kind === "search") {
+      site.search = entry;
+    } else if (kind === "click") {
+      const clicks = site.clicks || [];
+      if (!clicks.some(c => c.desc === entry.desc)) {
+        clicks.push(entry);
+        site.clicks = clicks.slice(-SITESIG_CLICK_CAP);
+      }
     }
-  } catch { /* learning is best-effort */ }
+    all[host] = site;
+    await chrome.storage.local.set({ [SITESIG_KEY]: all });
+  } catch { /* memory is best-effort */ }
+}
+
+// Mark elements that worked on this site before — the prompt tells the model
+// to prefer "familiar" elements.
+function tagFamiliarElements(pageState, sigs) {
+  if (!pageState || !pageState.elements || !sigs) return;
+  if (sigs.search) {
+    const hit = pageState.elements.find(el => sigMatchesElement(sigs.search, el));
+    if (hit) hit.familiar = "search box that worked here before";
+  }
+  for (const c of (sigs.clicks || [])) {
+    const hit = pageState.elements.find(el => !el.familiar && sigMatchesElement(c.sig, el));
+    if (hit) hit.familiar = "clicked successfully before: " + String(c.desc).slice(0, 50);
+  }
+}
+
+// Record what just worked (called from the success path, fire-and-forget).
+function recordSiteSignature(action, result, pageUrl) {
+  try {
+    const host = hostOfUrl(pageUrl);
+    if (!host || !action || !result || !result.success) return;
+    const sig = sigOfHints(action._hints);
+    if (!sig) return;
+    if (action.action === "type" && action.then_submit) {
+      saveSiteSig(host, "search", sig);
+    } else if (action.action === "click" && action.description &&
+               (result.stateAfter || result.urlChanged || result.effectObserved)) {
+      saveSiteSig(host, "click", { desc: String(action.description).slice(0, 60), sig });
+    }
+  } catch { /* best-effort */ }
 }
 
 /* ───────────────────────────────────────────
@@ -1245,6 +1268,28 @@ function rankElements(elements, goal, viewportHeight) {
   }).sort((a, b) => b._rs - a._rs);
 }
 
+// Explicit change summary between steps — far more reliable than making the
+// model diff two 300-element lists to figure out whether its action worked.
+function computePageDelta(prevObs, pageState, prevEntry) {
+  if (!prevObs || !pageState) return "";
+  const lines = [];
+  const count = pageState.totalCaptured || (pageState.elements ? pageState.elements.length : 0);
+  if (prevObs.url !== pageState.url) lines.push(`- URL changed: ${prevObs.url} → ${pageState.url}`);
+  else lines.push("- URL unchanged");
+  if (prevObs.title !== pageState.title) lines.push(`- Title changed to "${String(pageState.title || "").slice(0, 80)}"`);
+  const d = count - prevObs.count;
+  if (d !== 0) lines.push(`- Interactive elements: ${prevObs.count} → ${count} (${d > 0 ? "+" : ""}${d})`);
+  else lines.push("- Same number of interactive elements");
+  if (prevEntry) {
+    if (prevEntry.stateAfter) lines.push(`- Observed effect of your last action: ${JSON.stringify(prevEntry.stateAfter).slice(0, 160)}`);
+    else if (prevEntry.result === "success" && (prevEntry.action === "click" || prevEntry.action === "type") &&
+             prevObs.url === pageState.url && d === 0) {
+      lines.push("- ⚠ Your last action reported success but NO page change was observed");
+    }
+  }
+  return lines.join("\n");
+}
+
 function buildDOMPrompt(goal, pageState, history, chatContext, lastThinking) {
   const sys = `You are a browser automation agent. You receive interactive elements from the current page and a goal. Decide the single next action.
 
@@ -1258,7 +1303,8 @@ RULES:
 - LOOP/REPEAT: Review your action history. Never repeat an action on the same element unless the page visibly changed (different URL, new stateAfter, new elements). Same action 2+ times with no progress = loop — try a completely different approach. Never re-type a value you already submitted — an empty field after submit means it was sent successfully.
 - TRUST CURRENT STATE: The "Current URL", "Page Title", and "Interactive Elements" below reflect the page RIGHT NOW. Ignore any conflicting URLs or state from previous reasoning or older history entries — pages change after navigation.
 - Target elements using "id" from the Interactive Elements list ONLY. Never invent or guess ids.
-- Prefer in-viewport elements (inViewport: true). Scroll down if target is below the fold.
+- Prefer in-viewport elements (inViewport: true). If your target IS in the list but below the fold (inViewport: false), use "scroll_to" with its id — one step instead of blind scrolling.
+- Elements marked "familiar" worked for that exact purpose on this site in past runs — prefer them.
 - Use "role", "ariaLabel", "dataUrl", "dataHref" fields to understand element purpose.
 - Search bars: set "then_submit": true.
 - Native <select> (tag: "SELECT", options listed): use "select" action with option text. Do NOT click a SELECT. If options show "optionsTruncated", the full list is longer — try "select" with your best guess for the value (e.g. country name) since all options are matched server-side even if not shown.
@@ -1276,6 +1322,7 @@ AVAILABLE ACTIONS:
 { "action": "key", "id": <element_id_or_null>, "key": "<Tab|Enter|Escape|ArrowDown|ArrowUp|Backspace>" }
 { "action": "hover", "id": <element_id>, "description": "<why hovering>" }
 { "action": "scroll", "direction": "<up|down>", "amount": <pixels> }
+{ "action": "scroll_to", "id": <element_id>, "description": "<why>" }
 { "action": "wait", "ms": <milliseconds>, "reason": "<why waiting>" }
 { "action": "open_tab", "url": "<full_url>", "description": "<why a separate tab>" }
 { "action": "switch_tab", "tabId": <tabId_from_OPEN_TABS_list> }
@@ -1316,12 +1363,18 @@ ${(() => {
       if (el.optionsTruncated) s.optionsTruncated = el.optionsTruncated;
       if (el.disabled) s.disabled = true;
       if (el.hidden) s.hidden = true;
+      if (el.familiar) s.familiar = el.familiar;
       s.inViewport = el.inViewport;
       return s;
     }), null, 0);
     const omitted = ranked.length - capped.length;
     return omitted > 0 ? json + `\n(${omitted} lower-relevance elements omitted. Scroll or try a different approach if target not listed.)` : json;
   })()}`;
+
+  // Explicit change summary since the previous action (computed per step)
+  if (agentState._pageDelta && history.length > 0) {
+    user += `\n\nWHAT CHANGED SINCE YOUR LAST ACTION:\n${agentState._pageDelta}`;
+  }
 
   // Open tabs — enables switch_tab / close_tab targeting by real tabId.
   user += formatTabsForPrompt(agentState._tabsSnapshot);
@@ -1372,11 +1425,6 @@ ${(() => {
     user += `\n\n⚠️ The current URL or page title suggests the goal may already be achieved. If so, respond with {"action":"done","summary":"<what was accomplished>"}. Do NOT continue acting if the goal is complete.`;
   }
 
-  // Site playbook: per-domain tips (seeded + learned from past runs on this site)
-  const domainTips = playbookTipsForUrl(agentState.playbooks, pageState.url);
-  if (domainTips.length > 0) {
-    user += `\n\nSITE PLAYBOOK (known behaviors of this site — follow these):\n- ` + domainTips.join("\n- ");
-  }
 
   // If starting from google.com on step 1, tell the agent to navigate directly
   if ((pageState.url || "").includes("google.com") && history.length === 0) {
@@ -1440,11 +1488,6 @@ Page Title: ${pageInfo.title}
 Screenshot: ${screenshotW}px × ${screenshotH}px
 Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
 
-  // Site playbook: per-domain tips (seeded + learned from past runs on this site)
-  const visionTips = playbookTipsForUrl(agentState.playbooks, pageInfo.url);
-  if (visionTips.length > 0) {
-    user += `\n\nSITE PLAYBOOK (known behaviors of this site — follow these):\n- ` + visionTips.join("\n- ");
-  }
 
   // Open tabs — enables switch_tab / close_tab targeting by real tabId.
   user += formatTabsForPrompt(agentState._tabsSnapshot);
@@ -1937,6 +1980,42 @@ async function classifyMessageViaLLM(text, ctx) {
  * MULTI-PROVIDER LLM CALL
  * ═══════════════════════════════════════════ */
 
+// JSON schema for agent actions — used for structured outputs where the
+// provider supports it (Ollama `format`, OpenAI `json_schema`, Claude forced
+// tool use). Eliminates the T0 parse-failure escalation class at the source.
+const ACTION_SCHEMA = (function () {
+  const step = {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["click", "type", "select", "key", "hover", "scroll", "scroll_to", "wait", "navigate", "open_tab", "switch_tab", "close_tab", "done", "error"] },
+      id: { type: "string", description: "Element id from the Interactive Elements list (e.g. \"12\" or \"3:7\")" },
+      value: { type: "string" },
+      url: { type: "string" },
+      key: { type: "string" },
+      direction: { type: "string" },
+      amount: { type: "integer" },
+      ms: { type: "integer" },
+      then_submit: { type: "boolean" },
+      description: { type: "string" },
+      element: { type: "integer", description: "Numbered Set-of-Marks box (vision mode only)" },
+      x: { type: "integer" },
+      y: { type: "integer" },
+      tabId: { type: "integer" },
+      summary: { type: "string" },
+      remaining: { type: "string" },
+      reason: { type: "string" },
+      completed: { type: "string" },
+      manual_steps: { type: "string" }
+    },
+    required: ["action"]
+  };
+  const schema = JSON.parse(JSON.stringify(step));
+  schema.properties.action.enum = step.properties.action.enum.concat(["plan"]);
+  schema.properties.steps = { type: "array", items: step, description: "Only for action=plan: 2-3 low-risk sequential actions" };
+  schema.properties.reasoning = { type: "string" };
+  return schema;
+})();
+
 async function callLLM(messages, model, label, screenshotBase64, options) {
   options = options || {};
   const forceJson = options.forceJson !== false; // default true
@@ -1982,7 +2061,8 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
       stream: false,
       options: { temperature: 0.1, num_predict: 4096 }
     };
-    if (forceJson) bodyObj.format = "json";
+    // Structured outputs: Ollama accepts a full JSON schema in `format`
+    if (forceJson) bodyObj.format = ACTION_SCHEMA;
     body = JSON.stringify(bodyObj);
 
   } else if (fmt === "openai") {
@@ -2011,7 +2091,13 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
       temperature: 0.1,
       max_tokens: 4096
     };
-    if (forceJson) bodyObj.response_format = { type: "json_object" };
+    if (forceJson) {
+      // OpenAI proper supports full json_schema; DeepSeek/Grok/custom endpoints
+      // often only accept json_object — don't 400 them.
+      bodyObj.response_format = (provider === "chatgpt")
+        ? { type: "json_schema", json_schema: { name: "agent_action", schema: ACTION_SCHEMA } }
+        : { type: "json_object" };
+    }
     body = JSON.stringify(bodyObj);
 
   } else if (fmt === "claude") {
@@ -2039,15 +2125,27 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
     });
 
     let sysContent = systemMsg ? systemMsg.content : "";
-    if (forceJson) sysContent += "\n\nIMPORTANT: Respond with a strict JSON object ONLY. No markdown, no code fences, no explanation.";
 
-    body = JSON.stringify({
+    const claudeBody = {
       model: model,
-      system: sysContent,
+      // Prompt caching: the system prompt is byte-identical across agent steps,
+      // so cache it — up to ~90% cheaper input + faster TTFT on multi-step runs.
+      system: [{ type: "text", text: sysContent, cache_control: { type: "ephemeral" } }],
       messages: claudeMsgs,
       max_tokens: 4096,
       temperature: 0.1
-    });
+    };
+    if (forceJson) {
+      // Structured output via forced tool use — the reply arrives as a typed
+      // tool_use block; no JSON parsing, no parse-failure escalations.
+      claudeBody.tools = [{
+        name: "emit_action",
+        description: "Report the single next browser action to take.",
+        input_schema: ACTION_SCHEMA
+      }];
+      claudeBody.tool_choice = { type: "tool", name: "emit_action" };
+    }
+    body = JSON.stringify(claudeBody);
 
   } else if (fmt === "gemini") {
     url = endpoint + "/v1beta/models/" + model + ":generateContent?key=" + apiKey;
@@ -2147,6 +2245,7 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
 
   let content = "";
   let thinkingText = "";
+  let structuredAction = null; // set when the provider returned a typed action (Claude tool use)
 
   if (fmt === "ollama") {
     content = (raw.message && raw.message.content) || "";
@@ -2198,6 +2297,9 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
   } else if (fmt === "claude") {
     // Claude returns content array — thinking blocks have type "thinking"
     if (raw.content && Array.isArray(raw.content)) {
+      // Forced tool use returns the action as a typed tool_use block
+      const toolBlock = raw.content.find(b => b.type === "tool_use" && b.input);
+      if (toolBlock && toolBlock.input && toolBlock.input.action) structuredAction = toolBlock.input;
       content = raw.content.filter(b => b.type === "text").map(b => b.text).join("");
       var thinkingBlocks = raw.content.filter(b => b.type === "thinking");
       if (thinkingBlocks.length > 0) {
@@ -2259,7 +2361,7 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
   }
 
   // Warn if content is empty — helps diagnose provider-specific issues
-  if (!content && forceJson) {
+  if (!content && !structuredAction && forceJson) {
     broadcastLog({ kind: "warn", label: "LLM Empty Response", data: { provider: fmt, rawKeys: Object.keys(raw || {}).join(","), rawError: raw && raw.error ? JSON.stringify(raw.error) : "none" } });
   }
 
@@ -2270,7 +2372,7 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
     data: { rawContent: content, model: model, provider: provider }
   });
 
-  const action = parseActionJSON(content);
+  const action = structuredAction || parseActionJSON(content);
   resolveActionSelector(action);
   if (thinkingText && thinkingText.trim()) {
     action._thinking = thinkingText.trim();
@@ -2349,7 +2451,9 @@ async function streamLLMText(messages, model, screenshotBase64, onDelta, options
       return { role: m.role, content: m.content };
     });
     body = JSON.stringify({
-      model: model, system: systemMsg ? systemMsg.content : "",
+      model: model,
+      // Cache the stable system/context prefix across the conversation's turns
+      system: [{ type: "text", text: systemMsg ? systemMsg.content : "", cache_control: { type: "ephemeral" } }],
       messages: claudeMsgs, max_tokens: 1024, temperature: 0.2, stream: true
     });
 
@@ -2948,6 +3052,28 @@ async function getElementSnapshotAfter(tabId, selector, hints, frameId) {
   } catch { return null; }
 }
 
+// Read back a field's current value so we can VERIFY typed text actually stuck
+// (React-controlled inputs and autocompletes routinely swallow inserted text).
+async function readFieldValue(tabId, selector, hints, frameId) {
+  try {
+    const r = await sendToTab(tabId, { type: "READ_VALUE", selector: selector || null, hints: hints || null }, frameId || 0);
+    return (r && r.success) ? r.value : null;
+  } catch { return null; }
+}
+
+function valuesMatch(fieldValue, typed) {
+  const norm = s => String(s).replace(/\s+/g, " ").trim().toLowerCase();
+  return norm(fieldValue).includes(norm(typed));
+}
+
+// Fallback typing: real per-character key events for inputs that ignore insertText
+async function cdpTypePerChar(text) {
+  for (const ch of String(text)) {
+    await cdpKeyPress(ch);
+    await sleep(18);
+  }
+}
+
 async function dispatchDOMActionCDP(tabId, action) {
   if (action.action === "navigate") {
     await chrome.tabs.update(tabId, { url: action.url });
@@ -2971,6 +3097,14 @@ async function dispatchDOMActionCDP(tabId, action) {
       frameId = parseInt(m[1], 10);
       selector = `[data-agent-id="${m[2]}"]`;
     }
+  }
+
+  // Iframe elements: getElementCenter reports FRAME-local coordinates, but CDP
+  // input events use MAIN-viewport coordinates — a CDP click would silently land
+  // in the wrong place. Throw so the caller falls back to the synthetic path,
+  // which dispatches events INSIDE the correct frame.
+  if (frameId !== 0 && action.action !== "scroll") {
+    throw new Error("iframe element — using in-frame dispatch");
   }
 
   // CDP shadow DOM elements — use stored bounds directly
@@ -3022,14 +3156,31 @@ async function dispatchDOMActionCDP(tabId, action) {
       await sleep(50);
       // Type the value
       await cdpType(action.value);
-      await sleep(50);
+      await sleep(80);
+
+      // VERIFY the text stuck; retry once with real per-character keystrokes
+      let readBack = await readFieldValue(tabId, selector, action._hints, frameId);
+      if (readBack != null && !valuesMatch(readBack, action.value)) {
+        await cdpSelectAll(); await sleep(40);
+        await cdpKeyPress("Backspace"); await sleep(40);
+        await cdpTypePerChar(action.value);
+        await sleep(80);
+        readBack = await readFieldValue(tabId, selector, action._hints, frameId);
+        if (readBack != null && !valuesMatch(readBack, action.value)) {
+          return { success: false, action: "type", selector: action.selector, value: action.value,
+                   error: "Typed text did not stick in the field (value mismatch after keystroke retry)." };
+        }
+      }
+
       // Submit if requested
       if (action.then_submit) {
         await sleep(100);
         await cdpKeyPress("Enter");
       }
       await sleep(100);
-      return { success: true, action: "type", selector: action.selector, value: action.value };
+      const typeRes = { success: true, action: "type", selector: action.selector, value: action.value };
+      if (readBack != null) { typeRes.effectObserved = true; typeRes.stateAfter = { fieldValueVerified: true }; }
+      return typeRes;
     }
 
     case "select": {
@@ -3156,11 +3307,28 @@ async function dispatchVisionActionCDP(tabId, action) {
       }
 
       await cdpType(action.value);
+      await sleep(80);
+
+      // VERIFY against the focused element; retry once with real keystrokes
+      let vReadBack = await readFieldValue(tabId, null, null, 0);
+      if (vReadBack != null && !valuesMatch(vReadBack, action.value)) {
+        await cdpSelectAll(); await sleep(40);
+        await cdpKeyPress("Backspace"); await sleep(40);
+        await cdpTypePerChar(action.value);
+        await sleep(80);
+        vReadBack = await readFieldValue(tabId, null, null, 0);
+        if (vReadBack != null && !valuesMatch(vReadBack, action.value)) {
+          return { success: false, action: "type", x, y, value: action.value,
+                   error: "Typed text did not stick in the focused field (value mismatch after retry)." };
+        }
+      }
+
       if (action.then_submit) {
         await sleep(100);
         await cdpKeyPress("Enter");
       }
-      return { success: true, action: "type", x, y, value: action.value, description: action.description || "" };
+      return { success: true, action: "type", x, y, value: action.value, description: action.description || "",
+               effectObserved: vReadBack != null };
     }
     case "key": {
       await cdpKeyPress(action.key);
@@ -3203,6 +3371,18 @@ async function dispatchVisionActionCDP(tabId, action) {
  * ═══════════════════════════════════════════ */
 
 async function dispatchDOMAction(tabId, action) {
+  // scroll_to needs no trusted events — direct content-script path
+  if (action.action === "scroll_to") {
+    const okS = await ensureContentScript(tabId);
+    if (!okS) throw new Error("Content script not available.");
+    let sFrame = 0, sAction = action;
+    if (action.selector) {
+      const sm = action.selector.match(/\[data-agent-id="(\d+):(\d+)"\]/);
+      if (sm) { sFrame = parseInt(sm[1], 10); sAction = Object.assign({}, action, { selector: `[data-agent-id="${sm[2]}"]` }); }
+    }
+    return await sendToTabRobust(tabId, { type: "EXECUTE_ACTION", action: sAction }, sFrame);
+  }
+
   // Try CDP path first for trusted events
   if (debuggerState.attached && debuggerState.tabId === tabId) {
     try {
@@ -3333,12 +3513,16 @@ function isImageRejectionError(msg) {
   return /\b(4\d\d|500)\b/.test(msg || "") && /image|vision|multimodal/i.test(msg || "");
 }
 
-async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
+async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot = null) {
   agentState._escalations = (agentState._escalations || 0) + 1;
   broadcastLog({ kind: "system", label: "Escalating to Vision", data: { reason: reason, visionModel: vm, provider: agentState.provider } });
   broadcastStatus({ status: "capturing", message: "Step " + agentState.step + ": Capturing screenshot…" });
 
-  const rawScreenshot = await captureScreenshot(tabId);
+  // A speculative screenshot may have been captured in parallel with the DOM
+  // tier — use it when fresh, otherwise capture now.
+  let rawScreenshot = null;
+  if (preShot) { try { rawScreenshot = await preShot; } catch { rawScreenshot = null; } }
+  if (!rawScreenshot) rawScreenshot = await captureScreenshot(tabId);
   if (!rawScreenshot) {
     broadcastLog({ kind: "error", label: "Vision Escalation Failed", data: { error: "Screenshot returned null" } });
     return null;
@@ -3385,7 +3569,10 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   let visionScreenshot = screenshot;
   try {
     const pageState = await capturePageState(tabId);
-    var viewportElements = (pageState.elements || []).filter(el => el.inViewport && el.bounds);
+    // Exclude iframe elements: their bounds are in the IFRAME's coordinate
+    // space, so numbered boxes would land in the wrong place on the main-frame
+    // screenshot. Raw x/y clicks still reach iframes via coordinate translation.
+    var viewportElements = (pageState.elements || []).filter(el => el.inViewport && el.bounds && !el.frameId);
     somTotal = viewportElements.length;
     somElements = rankElements(viewportElements, goal, cssH).slice(0, somCap);
     if (somElements.length > 0) {
@@ -3472,6 +3659,13 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
         });
         broadcastLog({ kind: "system", label: "SoM Resolved (coords)", data: { element: action.element, cssX: action.x, cssY: action.y, text: el.text } });
       }
+    } else if (action.x == null || action.y == null) {
+      // Hallucinated / out-of-range box number with no coordinate fallback —
+      // fail fast with a correctable message instead of dispatching NaN coords.
+      broadcastLog({ kind: "warn", label: "SoM Element Out of Range", data: { element: action.element, max: somElements.length } });
+      action = Object.assign({}, action, {
+        _resolveError: "Element number " + action.element + " is not on the screenshot (valid: 1-" + somElements.length + "). Pick a number from the NUMBERED ELEMENTS list, or use x/y pixel coordinates."
+      });
     }
   }
   // Raw x/y from LLM — already in CSS pixels, no scaling needed.
@@ -3484,8 +3678,12 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 80) {
   });
 
   let result;
-  try { result = await dispatchVisionAction(tabId, action); }
-  catch (err) { result = { success: false, error: err.message }; }
+  if (action._resolveError) {
+    result = { success: false, error: action._resolveError };
+  } else {
+    try { result = await dispatchVisionAction(tabId, action); }
+    catch (err) { result = { success: false, error: err.message }; }
+  }
 
   broadcastLog({
     kind: "execution",
@@ -3730,6 +3928,27 @@ function buildProgressSummary(history, goal, stopReason) {
   return msg;
 }
 
+// One cheap vision look to sanity-check a weakly-evidenced "done" claim.
+// Lenient by design: any failure to verify counts as accepted — this exists to
+// catch CLEAR false dones, not to second-guess every finish.
+async function verifyDoneClaim(goal, tabId) {
+  try {
+    const shot = await captureScreenshot(tabId);
+    if (!shot) return null;
+    const vm = (agentState.visionModel || "").trim() || agentState.model;
+    const msgs = [
+      { role: "system", content: 'You verify task completion from a screenshot. Reply with JSON only: {"ok":true|false,"reason":"<short>"}. ok=true if the screenshot shows the goal accomplished or plausibly accomplished (be lenient — partial visual evidence counts). ok=false ONLY if the screenshot clearly contradicts completion.' },
+      { role: "user", content: "Goal: " + (goal || "") }
+    ];
+    const res = await callLLM(msgs, vm, "DoneCheck", shot, { forceJson: false, timeout: 30000 });
+    const raw = (res && res._rawContent) || "";
+    const m = raw.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const j = JSON.parse(m[0]);
+    return (typeof j.ok === "boolean") ? { ok: j.ok, reason: j.reason || "" } : null;
+  } catch { return null; }
+}
+
 function gracefulStop(goal, stopReason) {
   const detailedSummary = buildProgressSummary(agentState.history, goal, stopReason);
   const successful = agentState.history.filter(h => h.result === "success");
@@ -3760,9 +3979,11 @@ async function runAgentLoop(goal, tabId) {
   agentState._tabStack = [];       // tabs we switched away from (to return after close_tab)
   agentState._tabsSnapshot = [];   // open-tabs list shown in the prompt
   agentState._visionStreak = 0;    // consecutive steps resolved by vision
-  agentState._escalations = 0;     // vision escalations this run (gates playbook learning)
+  agentState._escalations = 0;     // vision escalations this run
   agentState._visionUnsupported = false; // set when the model rejects image input
-  agentState.playbooks = await loadPlaybooks();
+  agentState._lastObs = null;      // {url,title,count} from the previous step (for the change diff)
+  agentState._pageDelta = "";      // human-readable "what changed" line for the prompt
+  agentState._doneVerified = false; // weak done claims get ONE vision double-check per run
   const startTime = Date.now();
 
   // Load chat context so agent can resolve references like "it", "that product"
@@ -3935,18 +4156,34 @@ async function runAgentLoop(goal, tabId) {
       // Sticky-vision bookkeeping: consecutive vision successes let later steps
       // skip the DOM tier on pages where DOM keeps failing.
       agentState._visionStreak = tr._isVision ? (agentState._visionStreak || 0) + 1 : 0;
+      // Site-signature memory: remember what worked here for future runs
+      recordSiteSignature(tr.action, tr.result, (tr.pageState && tr.pageState.url) || (tr.historyEntry && tr.historyEntry.pageUrl) || "");
       // Terminal: done
       if (tr.action.action === "done") {
+        // Weakly-evidenced done claims get ONE vision double-check per run
+        const vmOk = !agentState._visionUnsupported && (agentState.visionModel || "").trim();
+        const doneHints = ["confirm", "success", "thank", "complete", "done", "receipt", "booking", "submitted", "order"];
+        const du = ((tr.pageState && tr.pageState.url) || "").toLowerCase();
+        const dt = ((tr.pageState && tr.pageState.title) || "").toLowerCase();
+        const hasEvidence = doneHints.some(h => du.includes(h) || dt.includes(h)) ||
+          agentState.history.slice(-3).some(h => h.stateAfter || h.effectObserved || h.urlChanged);
+        if (!hasEvidence && vmOk && !agentState._doneVerified && !tr._isVision) {
+          agentState._doneVerified = true;
+          broadcastLog({ kind: "system", label: "Notice", data: { text: "Double-checking the result before finishing…" } });
+          const verdict = await verifyDoneClaim(goal, agentState.tabId);
+          if (verdict && verdict.ok === false) {
+            agentState.history.push({
+              step: agentState.step, action: "done", result: "failed", mode: "verify",
+              error: "Done claim rejected by visual check: " + (verdict.reason || "the screen doesn't show completion"),
+              pageUrl: tr.pageState ? tr.pageState.url : undefined
+            });
+            broadcastLog({ kind: "system", label: "Done Check Failed", data: { reason: verdict.reason || "" } });
+            return "continue"; // keep working — the model sees the rejection in history
+          }
+        }
         broadcastLog({ kind: "system", label: "Goal Achieved", data: { summary: tr.action.summary } });
         pushHistoryQueue({ type: "agent", userInput: goal, summary: tr.action.summary || "Task completed" });
         broadcastStatus({ status: "done", message: tr.action.summary || "Goal achieved!" });
-        // Difficult run that still succeeded → distill a site tip (fire-and-forget)
-        (async () => {
-          try {
-            const doneUrl = (tr.pageState && tr.pageState.url) || (await chrome.tabs.get(agentState.tabId)).url || "";
-            learnPlaybookTip(goal, doneUrl);
-          } catch { /* best-effort */ }
-        })();
         return "done";
       }
       // Terminal: error
@@ -3996,13 +4233,6 @@ async function runAgentLoop(goal, tabId) {
         broadcastLog({ kind: "system", label: "Goal Achieved (Vision)", data: { summary: vResult.action.summary } });
         pushHistoryQueue({ type: "agent", userInput: goal, summary: vResult.action.summary || "Task completed" });
         broadcastStatus({ status: "done", message: vResult.action.summary || "Done!" });
-        // Difficult run that still succeeded → distill a site tip (fire-and-forget)
-        (async () => {
-          try {
-            const doneUrl = (vResult.historyEntry && vResult.historyEntry.pageUrl) || (await chrome.tabs.get(agentState.tabId)).url || "";
-            learnPlaybookTip(goal, doneUrl);
-          } catch { /* best-effort */ }
-        })();
         return true;
       }
       // Deliberate stop from the vision model — terminate gracefully instead of
@@ -4080,14 +4310,37 @@ async function runAgentLoop(goal, tabId) {
        * TIER 1: DOM (300 elements)
        * ═══════════════════════════════════════════ */
       let pageState;
+      let specShot = null;        // speculative screenshot — vision escalation starts warm
+      let actedThisStep = false;  // once we act, the spec shot is stale and must not be reused
       if (!pdfMode && !skipDom) {
         broadcastStatus({ status: "capturing", message: "Step " + agentState.step + ": Capturing page…" });
+        // Fire everything cheap in parallel with the (slow) element capture.
+        // Speculative screenshot ONLY when the agent tab is already active —
+        // captureScreenshot would otherwise flip tab focus on every step.
+        if (vm) {
+          specShot = chrome.tabs.get(tabId)
+            .then(t => (t && t.active) ? captureScreenshot(tabId) : null)
+            .catch(() => null);
+        }
+        const tabsSnapP = listOpenTabs(tabId).catch(() => []);
+        const sigsP = loadSiteSigs(hostOfUrl(curUrl)).catch(() => null);
         try {
           pageState = await capturePageState(tabId);
         } catch (err) {
           await sleep(2000);
           try { pageState = await capturePageState(tabId); }
           catch (e2) { failReason = "Capture failed: " + e2.message; }
+        }
+        agentState._tabsSnapshot = await tabsSnapP;
+        const siteSigs = await sigsP;
+        if (pageState) {
+          if (siteSigs) tagFamiliarElements(pageState, siteSigs);
+          agentState._pageDelta = computePageDelta(agentState._lastObs, pageState, prev);
+          agentState._lastObs = {
+            url: pageState.url,
+            title: pageState.title,
+            count: pageState.totalCaptured || pageState.elements.length
+          };
         }
       }
 
@@ -4106,7 +4359,6 @@ async function runAgentLoop(goal, tabId) {
       if (pageState && pageState.elements.length > 0) {
         // DOM LLM call
         broadcastStatus({ status: "thinking", message: "Step " + agentState.step + ": LLM deciding…" });
-        try { agentState._tabsSnapshot = await listOpenTabs(tabId); } catch { agentState._tabsSnapshot = []; }
         let action;
         try {
           const msgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
@@ -4184,6 +4436,7 @@ async function runAgentLoop(goal, tabId) {
             // Browser-level tab actions (open / switch / close) — handled here, not
             // by the DOM dispatcher, because they re-bind the working tab.
             if (TAB_ACTIONS.has(action.action)) {
+              actedThisStep = true;
               const tabResult = await executeTabAction(action);
               broadcastLog({ kind: "execution", label: "Executed: " + action.action, data: { action: action, result: tabResult } });
               const tabEntry = buildDOMHistoryEntry(action, tabResult, pageState);
@@ -4208,6 +4461,7 @@ async function runAgentLoop(goal, tabId) {
 
                 broadcastStatus({ status: "acting", message: "Step " + agentState.step + " (plan " + (pi + 1) + "/" + planSteps.length + "): " + pa.action });
                 attachHints(pa, pageState);
+                actedThisStep = true;
 
                 let pResult;
                 try { pResult = await dispatchDOMAction(tabId, pa); }
@@ -4229,6 +4483,7 @@ async function runAgentLoop(goal, tabId) {
             } else {
               // Single action execution
               attachHints(action, pageState);
+              actedThisStep = true;
               let result;
               try { result = await dispatchDOMAction(tabId, action); }
               catch (err) { result = { success: false, error: err.message }; }
@@ -4267,52 +4522,21 @@ async function runAgentLoop(goal, tabId) {
       if (shouldBreak) break;
 
       /* ═══════════════════════════════════════════
-       * TIER 2: Vision + 80 SoM elements
-       * (skipped for PDFs — no DOM to annotate, raw vision handles them)
+       * TIER 2: Vision + adaptive Set-of-Marks
+       * (annotates EVERY in-viewport element up to 160 in one pass — replaces
+       *  the old 80→160 double climb; skipped for PDFs where raw vision rules)
        * ═══════════════════════════════════════════ */
-      let v80Meta = null;
       if (vm && !pdfMode) {
-        broadcastLog({ kind: "system", label: "Escalation → Vision (80)", data: { reason: failReason } });
-        const v80 = await _attemptVisionOnce(tabId, goal, failReason, vm, 80);
-        if (v80 && v80._tabAction) { await handleVisionTabAction(v80, curUrl); continue; }
-        if (v80) v80Meta = { somUsed: v80.somUsed || 0, somTotal: v80.somTotal || 0 };
-        if (handleVisionDone(v80)) { shouldBreak = true; }
-        else if (v80 && !stepFailed(v80.action, v80.result)) {
-          tierResult = v80;
+        broadcastLog({ kind: "system", label: "Escalation → Vision (adaptive SoM)", data: { reason: failReason } });
+        // Reuse the speculative screenshot only if nothing has acted on the page since
+        const vSom = await _attemptVisionOnce(tabId, goal, failReason, vm, 160, actedThisStep ? null : specShot);
+        if (vSom && vSom._tabAction) { await handleVisionTabAction(vSom, curUrl); continue; }
+        if (handleVisionDone(vSom)) { shouldBreak = true; }
+        else if (vSom && !stepFailed(vSom.action, vSom.result)) {
+          tierResult = vSom;
           tierResult._isVision = true;
         } else {
-          failReason = (v80 && v80.action && v80.action.reason) || "Vision 80 failed";
-          tierResult = null;
-        }
-      }
-
-      if (tierResult && tierResult._isVision) {
-        const outcome = await handleTierSuccess(tierResult);
-        if (outcome === "done" || outcome === "error") { shouldBreak = true; }
-        if (!shouldBreak) continue;
-      }
-      if (shouldBreak) break;
-
-      /* ═══════════════════════════════════════════
-       * TIER 3: Vision + 160 SoM elements
-       * (skipped when tier 2 already annotated every in-viewport element —
-       *  a bigger Set-of-Marks would show the model nothing new)
-       * ═══════════════════════════════════════════ */
-      const somExhausted = v80Meta && v80Meta.somTotal > 0 && v80Meta.somUsed >= v80Meta.somTotal;
-      if (vm && !pdfMode && somExhausted) {
-        broadcastLog({ kind: "system", label: "Tier Skip", data: { note: "All " + v80Meta.somTotal + " viewport elements were already annotated in the 80-element pass — skipping the 160-element pass." } });
-      }
-      if (vm && !pdfMode && !somExhausted) {
-        await sleep(1000);
-        broadcastLog({ kind: "system", label: "Escalation → Vision (160)", data: { reason: failReason } });
-        const v160 = await _attemptVisionOnce(tabId, goal, failReason, vm, 160);
-        if (v160 && v160._tabAction) { await handleVisionTabAction(v160, curUrl); continue; }
-        if (handleVisionDone(v160)) { shouldBreak = true; }
-        else if (v160 && !stepFailed(v160.action, v160.result)) {
-          tierResult = v160;
-          tierResult._isVision = true;
-        } else {
-          failReason = (v160 && v160.action && v160.action.reason) || "Vision 160 failed";
+          failReason = (vSom && vSom.action && vSom.action.reason) || "Vision (SoM) failed";
           tierResult = null;
         }
       }

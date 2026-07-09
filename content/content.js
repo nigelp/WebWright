@@ -749,6 +749,19 @@
           return { success: true, action: "scroll", direction: action.direction, amount };
         }
 
+        case "scroll_to": {
+          // Jump straight to a known (usually off-screen) element instead of blind scrolling
+          const el = resolveElement(action.selector, action._hints);
+          if (!el) return { success: false, action: "scroll_to", error: `Element not found: ${action.selector}` };
+          el.scrollIntoView({ behavior: "instant", block: "center" });
+          await sleep(150);
+          return {
+            success: true, action: "scroll_to", selector: action.selector,
+            stateAfter: { scrolledTo: true, nowInViewport: isElementInViewport(el), scrollY: Math.round(window.scrollY) },
+            effectObserved: true
+          };
+        }
+
         case "wait": {
           const ms = Math.min(action.ms || 1500, 10000);
           await sleep(ms);
@@ -1207,6 +1220,21 @@
                     focusEl.getAttribute("role") === "textbox");
       }
       sendResponse({ editable: editable, tag: focusTag });
+      return;
+    }
+
+    // Read back the current value of a field (or the focused element) so the
+    // background can VERIFY that a typed value actually stuck.
+    if (msg.type === "READ_VALUE") {
+      try {
+        var rvEl = msg.selector ? resolveElement(msg.selector, msg.hints) : document.activeElement;
+        if (!rvEl) { sendResponse({ success: false, error: "Element not found" }); return; }
+        var rvVal = (rvEl.value != null && rvEl.value !== "") ? rvEl.value
+                  : (rvEl.isContentEditable ? (rvEl.textContent || "") : (rvEl.value || ""));
+        sendResponse({ success: true, value: String(rvVal), tag: rvEl.tagName || "" });
+      } catch (e) {
+        sendResponse({ success: false, error: e.message });
+      }
       return;
     }
 

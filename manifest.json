@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WebAgent Labs: built for action, not just browsing",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "An autonomous AI agent that perceives, reasons, and acts on web pages to achieve your goals.",
   "permissions": [
     "activeTab",

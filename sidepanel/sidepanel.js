@@ -657,6 +657,8 @@
         return { text: "Going to " + hostOf(act.url), sub: truncate(act.url || "", 70), icon: "navigate" };
       case "scroll":
         return { text: "Scrolled " + (act.direction || "down") + " to see more", sub: "", icon: "scroll" };
+      case "scroll_to":
+        return { text: "Jumped to " + truncate(act.description || "an element", 50), sub: "", icon: "scroll" };
       case "wait":
         return { text: "Waiting for the page", sub: act.reason ? truncate(act.reason, 60) : "", icon: "wait" };
       case "select":
@@ -686,6 +688,7 @@
     if (/gave up/i.test(r)) return "the model was unsure";
     if (/Sticky vision/i.test(r)) return "this page works better visually";
     if (/PDF/i.test(r)) return "PDFs need the visual mode";
+    if (/Vision \(SoM\)|Vision \d+ failed/i.test(r)) return "the marked-up view didn't resolve it";
     if (/failed/i.test(r)) return "the last action failed";
     return truncate(r, 80);
   }
@@ -710,6 +713,12 @@
     }
     if (kind === "system") {
       if (!label) return null;
+      // Raw-coordinate tier gets its own wording so it doesn't read as a
+      // duplicate of the Set-of-Marks escalation shown just before it
+      if (label.indexOf("Raw Coordinates") >= 0) {
+        var whyR = shortEscalationReason(data.reason);
+        return { text: "Looking again — pixel-precision mode", sub: whyR ? "because " + whyR : "", tone: "vision", icon: "vision" };
+      }
       if (label.indexOf("Escalat") >= 0) {
         var why = shortEscalationReason(data.reason);
         return { text: "Taking a closer look at the screen", sub: why ? "because " + why : "", tone: "vision", icon: "vision" };
@@ -717,7 +726,6 @@
       if (label.indexOf("Aborted") >= 0) return { text: "Task stopped", sub: "", tone: "info", icon: "info" };
       if (label.indexOf("Notice") >= 0) return { text: data.text || label, sub: "", tone: "info", icon: "info" };
       if (label.indexOf("PDF Detected") >= 0) return { text: "This is a PDF — working from screenshots", sub: "", tone: "vision", icon: "vision" };
-      if (label.indexOf("Playbook Updated") >= 0) return { text: "Learned a tip about this site for next time", sub: data.tip ? truncate(data.tip, 90) : "", tone: "info", icon: "learn" };
       if (label.indexOf("New Tab Created") >= 0) return { text: "Opened a background tab to work in", sub: "", tone: "info", icon: "tab_open" };
       if (label.indexOf("Redirecting") >= 0) return { text: "This page can't be automated — starting from Google", sub: "", tone: "info", icon: "navigate" };
       return null;
@@ -744,12 +752,15 @@
     if (kind === "system") {
       if (!label) return false;
       if (label.indexOf("Achieved") >= 0) return true; // for done summary
-      if (label.indexOf("Escalat") >= 0) return true;
+      // One escalation = up to THREE logs: the detection ("Escalation (Pre-Exec)"
+      // / "(Post-Exec)"), the tier-level "Escalation → …", and the inner
+      // "Escalating to Vision". Only the tier-level one renders as a step.
+      if (label.indexOf("Escalation →") >= 0) return true;
+      if (label.indexOf("Escalat") >= 0) return false;
       if (label.indexOf("Progress") >= 0) return true; // for progress summary
       if (label.indexOf("Aborted") >= 0) return true;
       if (label.indexOf("Notice") >= 0) return true;   // user-facing notice (e.g. opened a new tab)
       if (label.indexOf("PDF Detected") >= 0) return true;
-      if (label.indexOf("Playbook Updated") >= 0) return true;
       if (label.indexOf("New Tab Created") >= 0) return true;
       if (label.indexOf("Redirecting") >= 0) return true;
       return false;
