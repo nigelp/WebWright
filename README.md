@@ -123,14 +123,7 @@ Multi-turn Q&A grounded in the page you're viewing, with **full markdown + LaTeX
 
 The page context **re-grounds automatically** when you navigate the tab or switch to a different tab — your conversation is kept, only the page content is refreshed.
 
-Two modes per message via the pill above the input:
-
-| Mode | What it does | Best for |
-|------|--------------|----------|
-| **Quick** | Sends only the page text. Fastest, cheapest. | Articles, blog posts, plain-text pages |
-| **Pro** | Also attaches a live screenshot so a vision-capable model can *see* the layout. | Dashboards, image-heavy pages, anywhere layout matters |
-
-Mode choice persists across sessions.
+Nothing to configure: chat sends the page text by default and **automatically attaches a live screenshot** when it's needed — on PDFs and visual pages, or when your question is about something visual (charts, images, layout, design).
 
 ### Vision Escalation — 4-tier intelligence (Agent Mode)
 
@@ -282,7 +275,7 @@ The sidebar uses **marked.js** (markdown → HTML, GFM extensions enabled: table
 | **Claude** | `claude-sonnet-4-20250514` | `claude-sonnet-4-20250514` | No | Anthropic |
 | **Gemini** | `gemini-2.0-flash` | `gemini-2.0-flash` | Yes | Gemini |
 | **DeepSeek** | `deepseek-chat` | — | Yes | OpenAI |
-| **Grok** | `grok-3-mini` | — | No | OpenAI |
+| **OpenRouter** | `google/gemini-2.5-flash` | same model | Free models available | OpenAI |
 | **Custom** | User-defined | User-defined | Depends | OpenAI- or Ollama-compatible |
 
 > **Model slots per provider:** Agent Model · Vision Model · Chat Model. Pick a frontier reasoning model for the agent, a vision-capable model for the visual escalation tiers, a cheap/fast model for chat. The "Custom" dropdown entry on Ollama Cloud lets you paste any free-form model name — including ones released after this build.
@@ -322,9 +315,8 @@ git clone https://github.com/profoncode-debug/WebWright/
 
 ### Chat about a page
 1. Navigate to any article / dashboard
-2. Pick **Quick** or **Pro** from the mode pill
-3. Type a question, press **Enter**
-4. Math equations, tables, and code render properly — and it re-grounds if you switch pages
+2. Type a question, press **Enter** — a screenshot is attached automatically when the page or question is visual
+3. Math equations, tables, and code render properly — and it re-grounds if you switch pages
 
 ### Talk to it hands-free (Voice Mode)
 1. Click the **mic** button in the side panel (Chrome/Edge — Voice Mode isn't available in Brave)
@@ -350,7 +342,7 @@ WebAgent Labs's accuracy is a function of two things you control: how specifical
 | Model class | Suitability for agent loops |
 |-------------|------------------------------|
 | Frontier reasoning (GPT-4o, Claude Sonnet 4, Gemini 2.0 Flash, large Ollama Cloud models) | Best — handles long action histories, recovers from errors, strong vision |
-| Mid-tier (DeepSeek-Chat, Grok-3-mini, gemma4:31b) | Good for everyday navigation; may stall on complex multi-step flows |
+| Mid-tier (DeepSeek-Chat, Gemini Flash via OpenRouter, gemma4:31b) | Good for everyday navigation; may stall on complex multi-step flows |
 | Small local models (qwen2.5-coder:7b, llava:13b) | Works for simple tasks; expect retries and dead-ends on complex sites |
 
 If a task fails: try a stronger model **and** a more specific prompt before assuming it's an agent bug. Most "the agent is dumb" outcomes turn out to be one of those two.
@@ -401,7 +393,6 @@ agentic-browser-ext/
 | Step Delay | 2000 ms | Pause between actions |
 | LLM Timeout | 100 s | Max wait per LLM call (overridable per call type) |
 | Wall Timeout | 300 s | Max total task duration |
-| Chat Mode | Pro | Default chat-input mode (Pro attaches screenshot; switch to Quick from pill) |
 | Voice Mode | Browser speech (Chrome/Edge) | Uses the browser's built-in speech recognition; not available in Brave |
 
 ---

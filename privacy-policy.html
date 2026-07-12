@@ -60,7 +60,7 @@
       <li>Anthropic / Claude (api.anthropic.com)</li>
       <li>Google Gemini (generativelanguage.googleapis.com)</li>
       <li>DeepSeek (api.deepseek.com)</li>
-      <li>xAI / Grok (api.x.ai)</li>
+      <li>OpenRouter (openrouter.ai)</li>
       <li>Custom endpoint (user-defined)</li>
     </ul>
     <p>Each provider has its own privacy policy governing how they handle data you send. WebAgent Labs does not control or have access to data once it reaches the provider's API.</p>
@@ -112,7 +112,7 @@
 
     <h2>Remote Code Use</h2>
     <p>WebAgent Labs does <strong>not</strong> load or execute any remote code. Every line of JavaScript is bundled in the published package; nothing is fetched and executed at runtime.</p>
-    <p>The extension makes HTTPS API calls to the LLM provider the user configures (Ollama Cloud, Ollama Local, OpenAI, Anthropic Claude, Google Gemini, DeepSeek, xAI Grok, or a user-defined endpoint), but these calls return text/JSON data that the extension <em>parses</em> into action objects — the LLM responses are never executed as code. The extension also performs normal page loads via <code>chrome.tabs.update</code> when the agent navigates on the user's behalf, but the loaded page is rendered by the browser, not executed in the extension's context.</p>
+    <p>The extension makes HTTPS API calls to the LLM provider the user configures (Ollama Cloud, Ollama Local, OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, or a user-defined endpoint), but these calls return text/JSON data that the extension <em>parses</em> into action objects — the LLM responses are never executed as code. The extension also performs normal page loads via <code>chrome.tabs.update</code> when the agent navigates on the user's behalf, but the loaded page is rendered by the browser, not executed in the extension's context.</p>
     <p>Specifically, the extension never uses <code>eval()</code>, <code>new Function()</code>, <code>document.write()</code> with remote content, <code>&lt;script src=&gt;</code> to remote domains, dynamic <code>import()</code> with a URL, or remote-fetched code passed to <code>chrome.scripting.executeScript</code>.</p>
 
     <h2>Limited Use of User Data</h2>

@@ -46,7 +46,7 @@
             <li><a href="#m-install">Install &amp; first run</a></li>
             <li><a href="#m-providers">Choosing a provider &amp; model</a></li>
             <li><a href="#m-agent">Using Agent Mode</a></li>
-            <li><a href="#m-chat">Using Chat Mode (Quick &amp; Pro)</a></li>
+            <li><a href="#m-chat">Using Chat Mode</a></li>
             <li><a href="#m-voice">Using Voice Mode</a></li>
             <li><a href="#m-vision">Vision Escalation explained</a></li>
             <li><a href="#m-settings">Settings reference</a></li>
@@ -88,7 +88,7 @@
             <li><strong>Anthropic / Claude</strong> — Claude Sonnet 4 and newer.</li>
             <li><strong>Google Gemini</strong> — Gemini 2.0 Flash, free tier available.</li>
             <li><strong>DeepSeek</strong> — DeepSeek-Chat, free tier.</li>
-            <li><strong>xAI / Grok</strong></li>
+            <li><strong>OpenRouter</strong> — one key for 400+ models from every major lab.</li>
             <li><strong>Custom endpoint</strong> — any OpenAI-compatible or Ollama-compatible URL.</li>
           </ul>
           <h4>Model slots</h4>
@@ -127,7 +127,7 @@
 
         <!-- 4. Chat Mode -->
         <div class="manual-section" id="m-chat">
-          <h3><span class="num">4</span>Using Chat Mode (Quick &amp; Pro)</h3>
+          <h3><span class="num">4</span>Using Chat Mode</h3>
           <p>Chat Mode answers questions about the page you're currently viewing. Multi-turn conversation, full page context.</p>
           <h4>How to start a chat</h4>
           <ol>
@@ -136,16 +136,11 @@
             <li>Press <kbd>Enter</kbd> — WebAgent Labs recognises it as a question and answers in Chat mode (same input as Agent; no separate button).</li>
           </ol>
           <p>If you navigate the tab or switch to a different one mid-conversation, the page context <strong>refreshes automatically</strong> on your next message — your conversation is kept, only the page content updates.</p>
-          <h4>Quick vs Pro</h4>
-          <p>Use the mode pill above the input to choose:</p>
-          <ul>
-            <li><strong>⚡ Quick</strong> — sends only the page <em>text</em>. Fastest, cheapest. Best for articles, blog posts, plain text pages.</li>
-            <li><strong>✨ Pro</strong> — also attaches a live <em>screenshot</em>. The model literally sees the layout, charts, dashboards, visuals. Best for complex pages where layout matters.</li>
-          </ul>
-          <p>Your choice is remembered across sessions. Switch any time.</p>
+          <h4>Text or screenshot? It decides by itself</h4>
+          <p>There's nothing to configure. Chat sends the page <em>text</em> by default (fastest, cheapest), and automatically attaches a live <em>screenshot</em> when it's needed — on PDFs and visual pages, or whenever your question is about something visual (charts, images, layout, design).</p>
           <h4>Example questions</h4>
           <div class="example">"Summarize this article in 5 bullet points, focusing on the financial figures."</div>
-          <div class="example">"What stands out about the trend in the second chart on this dashboard?" <em>(needs Pro mode)</em></div>
+          <div class="example">"What stands out about the trend in the second chart on this dashboard?" <em>(a screenshot is attached automatically)</em></div>
           <div class="example">"Explain this paragraph in simple terms."</div>
         </div>
 
@@ -196,7 +191,6 @@
             <li><strong>Step Delay</strong> — pause between actions, in milliseconds. Default: 2000. Lower it for speed; raise it on slow sites.</li>
             <li><strong>LLM Timeout</strong> — max wait per LLM call, in ms. Default: 100000 (100 s). Raise for slow models.</li>
             <li><strong>Wall Timeout</strong> — max total task duration, in ms. Default: 300000 (5 min).</li>
-            <li><strong>Chat Mode default</strong> — pill defaults to Pro. Change to Quick if you want text-only by default.</li>
             <li><strong>Voice Mode</strong> — uses the browser's built-in speech recognition (Chrome/Edge). Not available in Brave.</li>
           </ul>
         </div>
@@ -215,7 +209,7 @@
           <h4>Model choice</h4>
           <ul>
             <li><strong>Frontier reasoning models</strong> (GPT-4o, Claude Sonnet 4, Gemini 2.0 Flash, gpt-oss:120b-cloud) handle long agent loops most reliably.</li>
-            <li><strong>Mid-tier models</strong> (DeepSeek-Chat, Grok-3-mini, gemma4:31b) are good for everyday navigation but may stall on complex multi-step flows.</li>
+            <li><strong>Mid-tier models</strong> (DeepSeek-Chat, Gemini Flash, gemma4:31b) are good for everyday navigation but may stall on complex multi-step flows.</li>
             <li><strong>Small local models</strong> (qwen2.5-coder:7b, llava:13b) work for simple tasks but expect retries on complex sites.</li>
             <li><strong>Always pair text-only providers with a vision model.</strong> Without one, vision escalation can't recover from DOM failures.</li>
           </ul>

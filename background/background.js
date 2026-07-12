@@ -252,6 +252,29 @@ async function cdpScroll(x, y, deltaX, deltaY) {
   });
 }
 
+// Press → interpolated moves → release. Covers sliders, maps, canvas apps and
+// list reordering. (HTML5 dataTransfer drag-and-drop is a separate protocol
+// that raw mouse events can't drive — out of scope.)
+async function cdpDrag(x1, y1, x2, y2) {
+  x1 = Math.round(x1); y1 = Math.round(y1); x2 = Math.round(x2); y2 = Math.round(y2);
+  await cdpSend("Input.dispatchMouseEvent", { type: "mousePressed", x: x1, y: y1, button: "left", buttons: 1, clickCount: 1 });
+  const steps = 10;
+  for (let i = 1; i <= steps; i++) {
+    const ix = Math.round(x1 + (x2 - x1) * i / steps);
+    const iy = Math.round(y1 + (y2 - y1) * i / steps);
+    await cdpSend("Input.dispatchMouseEvent", { type: "mouseMoved", x: ix, y: iy, button: "left", buttons: 1 });
+    await sleep(25);
+  }
+  await sleep(60);
+  await cdpSend("Input.dispatchMouseEvent", { type: "mouseReleased", x: x2, y: y2, button: "left", clickCount: 1 });
+}
+
+async function cdpRightClick(x, y) {
+  x = Math.round(x); y = Math.round(y);
+  await cdpSend("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", clickCount: 1 });
+  await cdpSend("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", clickCount: 1 });
+}
+
 /* ───────────────────────────────────────────
  * Chat State
  * ─────────────────────────────────────────── */
@@ -342,10 +365,10 @@ const PROVIDER_DEFAULTS = {
     apiKey: "",
     model: "deepseek-chat"
   },
-  grok: {
-    endpoint: "https://api.x.ai",
+  openrouter: {
+    endpoint: "https://openrouter.ai/api",
     apiKey: "",
-    model: "grok-3-mini"
+    model: "google/gemini-2.5-flash"
   },
   custom: {
     endpoint: "",
@@ -500,6 +523,9 @@ async function loadConfig() {
   try {
     const result = await chrome.storage.local.get("agentConfig");
     const stored = result.agentConfig || {};
+    // Migration: the Grok provider slot was replaced by OpenRouter (v2.2).
+    // An xAI key won't work there, so land on OpenRouter with clean defaults.
+    if (stored.provider === "grok") stored.provider = "openrouter";
     const cfg = {
       provider: stored.provider || DEFAULT_CONFIG.provider,
       providers: { ...JSON.parse(JSON.stringify(PROVIDER_DEFAULTS)) },
@@ -527,6 +553,13 @@ async function loadConfig() {
 async function saveConfig(cfg) {
   await chrome.storage.local.set({ agentConfig: cfg });
   applyConfig(cfg);
+}
+
+// The Quick/Pro chat toggle is gone — the extension decides by itself when a
+// chat turn needs eyes: visual-context pages (PDFs, canvas apps) always get a
+// screenshot; normal pages get one when the question is about something visual.
+function chatNeedsScreenshot(text) {
+  return /\b(see|look(s|ing)?|visible|on (the |my )?screen|image|picture|photo|chart|graph|diagram|figure|design|layout|colou?rs?|logo|icon|video|thumbnail|banner|screenshot|graphic|style|font|ui)\b/i.test(text || "");
 }
 
 function applyConfig(cfg) {
@@ -682,6 +715,42 @@ async function listOpenTabs(agentTabId) {
 }
 
 // Shared prompt block for the open-tabs list (DOM + vision prompts).
+// Models — vision models especially — rarely echo the exact Chrome tabId (an
+// opaque number like 1482940217). They return list positions, URLs, or title
+// text instead. Resolve whatever came back against the open-tabs snapshot
+// before failing the action. Returns a live tabId or null.
+async function resolveTabTarget(act) {
+  const snap = agentState._tabsSnapshot || [];
+  const raw = act.tabId != null ? act.tabId : act.id;
+  const num = parseInt(raw, 10);
+  if (!isNaN(num)) {
+    // 1. Exact live tabId
+    try { await chrome.tabs.get(num); return num; } catch {}
+    // 2. Small number that isn't a live id = 1-based position in the OPEN TABS list
+    if (num >= 1 && num <= snap.length) {
+      try { await chrome.tabs.get(snap[num - 1].tabId); return snap[num - 1].tabId; } catch {}
+    }
+  }
+  // 3. Match by URL or title text (from act.url or act.description)
+  const needle = String(act.url || act.description || "").trim().toLowerCase();
+  if (needle.length >= 3) {
+    const hit = snap.find(t => {
+      const url = (t.url || "").toLowerCase();
+      const title = (t.title || "").toLowerCase();
+      const host = hostOfUrl(t.url || "");
+      if (url && url.includes(needle)) return true;
+      if (title && title.includes(needle)) return true;
+      if (host && host.length > 3 && needle.includes(host)) return true;
+      if (title.length > 5 && needle.includes(title.slice(0, 30))) return true;
+      return false;
+    });
+    if (hit) {
+      try { await chrome.tabs.get(hit.tabId); return hit.tabId; } catch {}
+    }
+  }
+  return null;
+}
+
 function formatTabsForPrompt(snapshot) {
   if (!snapshot || snapshot.length === 0) return "";
   let block = `\n\nOPEN TABS (target with "switch_tab" / "close_tab" using tabId):`;
@@ -1087,6 +1156,8 @@ async function annotateScreenshot(base64, elements, cssW, cssH) {
     // so element bounds (CSS pixels) map 1:1 to image pixels — no scaling needed.
     const canvas = new OffscreenCanvas(cssW, cssH);
     const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
 
     // Draw original screenshot
     const blob = await (await fetch("data:image/png;base64," + base64)).blob();
@@ -1181,6 +1252,10 @@ async function downscaleScreenshot(base64, targetW, targetH) {
     const bitmap = await createImageBitmap(blob);
     const canvas = new OffscreenCanvas(targetW, targetH);
     const ctx = canvas.getContext("2d");
+    // High-quality resampling — the default is "low", which visibly softens
+    // small text when downscaling from device pixels (125%/150% Windows scaling).
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, 0, 0, targetW, targetH);
     bitmap.close();
     const out = await canvas.convertToBlob({ type: "image/png" });
@@ -1255,7 +1330,7 @@ function rankElements(elements, goal, viewportHeight) {
     else if (tag === "a") score += 1;
     // Goal text relevance
     if (goalWords.length > 0) {
-      const elText = ((el.text || "") + " " + (el.ariaLabel || "") + " " + (el.placeholder || "")).toLowerCase();
+      const elText = ((el.text || "") + " " + (el.ariaLabel || "") + " " + (el.placeholder || "") + " " + (el.label || "")).toLowerCase();
       for (const w of goalWords) {
         if (elText.includes(w)) score += 3;
       }
@@ -1290,7 +1365,7 @@ function computePageDelta(prevObs, pageState, prevEntry) {
   return lines.join("\n");
 }
 
-function buildDOMPrompt(goal, pageState, history, chatContext, lastThinking) {
+function buildDOMPrompt(goal, pageState, history, chatContext, lastThinking, withScreenshot) {
   const sys = `You are a browser automation agent. You receive interactive elements from the current page and a goal. Decide the single next action.
 
 RULES:
@@ -1305,10 +1380,16 @@ RULES:
 - Target elements using "id" from the Interactive Elements list ONLY. Never invent or guess ids.
 - Prefer in-viewport elements (inViewport: true). If your target IS in the list but below the fold (inViewport: false), use "scroll_to" with its id — one step instead of blind scrolling.
 - Elements marked "familiar" worked for that exact purpose on this site in past runs — prefer them.
+- To FIND or VERIFY information on the page (prices, policies, article content), use "read_page" — it puts the page's readable text into your context. It works on ANY page: if the text can't be extracted it reads a screenshot instead. Don't scroll-hunt for text.
+- NOTEPAD: when a task spans multiple pages or tabs (comparing, collecting, researching), save each key fact with "note" BEFORE navigating away — your notepad follows you everywhere and appears in every prompt. Note facts, not intentions.
+- If the element list seems to be MISSING something you expect (a popup, overlay, canvas content) or the page structure is confusing, use "look" — the next step runs on an annotated screenshot. Prefer "look" over guessing or scrolling blindly.
+- LONG text (2+ sentences) goes in with "paste", not "type" — instant, and reliable in rich editors. "copy" grabs an element's text to the clipboard.
+- "drag" moves sliders, map views and reorderable items (from an element id to to_id or x2/y2). "double_click" opens items; "right_click" opens context menus.
+- "download" saves a file (give a link element's id or a direct url). "upload_file" attaches a file to a file input — ONLY a file downloaded earlier this run (value: "last_download") or an absolute path the user gave in the goal. Never invent file paths.
 - Use "role", "ariaLabel", "dataUrl", "dataHref" fields to understand element purpose.
 - Search bars: set "then_submit": true.
 - Native <select> (tag: "SELECT", options listed): use "select" action with option text. Do NOT click a SELECT. If options show "optionsTruncated", the full list is longer — try "select" with your best guess for the value (e.g. country name) since all options are matched server-side even if not shown.
-- Custom dropdowns (styled divs/buttons): click trigger to open, then click option in next step. If the option list is scrollable, use scroll or ArrowDown to reveal more options.
+- Custom dropdowns / comboboxes (styled divs, role=combobox): most accept TYPING. Click the trigger, then TYPE to filter the options, then click the match (or press Enter). PREFER typing over scrolling the option list. Use ArrowDown/ArrowUp to move through options. NEVER scroll the PAGE while a dropdown is open — that closes it.
 - Date pickers: click input to open calendar, click day. Wrong month? Click prev/next arrow first.
 - "key" presses: Escape=close popups, Tab=move fields, ArrowDown/Up=navigate lists, Enter=confirm.
 - "hover" to open hover-triggered menus. Elements with "hidden": true need hover on parent first.
@@ -1317,16 +1398,26 @@ RULES:
 AVAILABLE ACTIONS:
 { "action": "navigate", "url": "<full_url>" }
 { "action": "click", "id": <element_id>, "description": "<what you're clicking>" }
+{ "action": "double_click", "id": <element_id>, "description": "<why>" }
+{ "action": "right_click", "id": <element_id>, "description": "<why — opens context menu>" }
 { "action": "type", "id": <element_id>, "value": "<text to type>", "then_submit": <true|false> }
+{ "action": "paste", "id": <element_id>, "value": "<LONG text to insert at once>", "then_submit": <true|false> }
+{ "action": "copy", "id": <element_id_or_null_for_current_selection> }
 { "action": "select", "id": <element_id>, "value": "<option text or value>" }
+{ "action": "drag", "id": <from_element_id>, "to_id": <target_element_id_or_null>, "x2": <end_x_or_null>, "y2": <end_y_or_null> }
 { "action": "key", "id": <element_id_or_null>, "key": "<Tab|Enter|Escape|ArrowDown|ArrowUp|Backspace>" }
 { "action": "hover", "id": <element_id>, "description": "<why hovering>" }
 { "action": "scroll", "direction": "<up|down>", "amount": <pixels> }
 { "action": "scroll_to", "id": <element_id>, "description": "<why>" }
+{ "action": "read_page", "reason": "<what you're looking for>" }
+{ "action": "note", "value": "<a fact to remember — include names/numbers/prices VERBATIM>" }
+{ "action": "look", "reason": "<why you need to SEE the page>" }
 { "action": "wait", "ms": <milliseconds>, "reason": "<why waiting>" }
 { "action": "open_tab", "url": "<full_url>", "description": "<why a separate tab>" }
 { "action": "switch_tab", "tabId": <tabId_from_OPEN_TABS_list> }
 { "action": "close_tab", "tabId": <tabId_to_close — omit to close the tab you are on> }
+{ "action": "download", "id": <link_element_id_or_null>, "url": "<direct_file_url_or_null>" }
+{ "action": "upload_file", "id": <file_input_element_id>, "value": "last_download OR <absolute_path_from_user>" }
 { "action": "done", "summary": "<a brief, natural reply to the user about what was accomplished — plain conversational prose, written as if you're answering them in chat. 1–3 short sentences. Do NOT use bullet points.>", "remaining": "<what the user still needs to do manually, if anything — omit if fully complete>" }
 { "action": "error", "reason": "<why you cannot proceed>", "completed": "<what you did accomplish before getting stuck>", "manual_steps": "<what the user should do to finish the task>" }
 { "action": "plan", "steps": [action1, action2, action3], "reasoning": "<why these can be batched>" }
@@ -1356,6 +1447,7 @@ ${(() => {
       if (el.placeholder) s.placeholder = el.placeholder;
       if (el.value) s.value = el.value;
       if (el.ariaLabel) s.ariaLabel = el.ariaLabel;
+      if (el.label) s.label = el.label;
       if (el.role) s.role = el.role;
       if (el.dataUrl) s.dataUrl = el.dataUrl;
       if (el.dataHref) s.dataHref = el.dataHref;
@@ -1371,10 +1463,23 @@ ${(() => {
     return omitted > 0 ? json + `\n(${omitted} lower-relevance elements omitted. Scroll or try a different approach if target not listed.)` : json;
   })()}`;
 
+  // Multimodal DOM step: the screenshot grounds the decision, the ids stay precise
+  if (withScreenshot) {
+    user += `\n\nA SCREENSHOT of the current viewport is attached. Use it to understand the layout and pick the RIGHT element — but ALWAYS act via element ids from the Interactive Elements list (never pixel coordinates). If something visible on the screenshot has no matching element in the list, use "look".`;
+  }
+
   // Explicit change summary since the previous action (computed per step)
   if (agentState._pageDelta && history.length > 0) {
     user += `\n\nWHAT CHANGED SINCE YOUR LAST ACTION:\n${agentState._pageDelta}`;
   }
+
+  // Page text the agent explicitly requested via read_page
+  if (agentState._lastReading && agentState._lastReading.text) {
+    user += `\n\nPAGE TEXT (you requested this via read_page on ${agentState._lastReading.url}):\n${agentState._lastReading.text}`;
+  }
+
+  // Notepad — facts the agent saved across tabs/pages
+  user += formatNotesForPrompt();
 
   // Open tabs — enables switch_tab / close_tab targeting by real tabId.
   user += formatTabsForPrompt(agentState._tabsSnapshot);
@@ -1451,16 +1556,22 @@ RULES:
 - One action per response.
 ${hasSoM ? `- The screenshot has NUMBERED BOXES with colour-coded borders:
   🔴 Red = Buttons  🔵 Blue = Links  🟢 Green = Inputs/Textareas  🟡 Amber = Checkboxes/Radios  🟣 Purple = Selects  🩵 Cyan = Custom components
-- PREFER "element": <number> when target is in the numbered list.
-- If target is visible but NOT numbered, use raw x/y pixel coordinates as fallback.
+- Only the ~60 MOST RELEVANT elements are numbered — many visible things are deliberately unnumbered.
+- STRONGLY PREFER "element": <number> — numbered clicks are precise; coordinate clicks are estimates.
+- The small DARK labels at the image edges (100, 200, 300…) are coordinate RULERS, not elements. Element numbers are inside COLOURED boxes only.
+- If target is visible but NOT numbered, click it by raw x/y pixel coordinates read from the ruler gridlines.
+- If you are NOT SURE of an exact pixel position, do NOT guess — pick the closest numbered element. A guessed coordinate clicks the wrong thing. (Scrolling to reveal the target is a last resort — and NEVER while a dropdown or menu is open, it closes them.)
+- OPEN DROPDOWNS / autocomplete lists: do NOT scroll the page. TYPE into the focused box to filter the options, use ArrowDown + Enter, or click an option directly.
 - NEVER return "error" just because an element is unnumbered — use coordinates instead.
-${somElements && somElements.length > 100 ? `- Many numbered elements present. Scan the full list — target is very likely here.` : ""}` : `- Return EXACT pixel coordinates (x, y) of the CENTER of the target element for click/type actions.
+${somElements && somElements.length > 40 ? `- Many numbered elements present. Scan the full list — target is very likely here.` : ""}` : `- Return EXACT pixel coordinates (x, y) of the CENTER of the target element for click/type actions.
+- A red-labeled coordinate GRID (lines every 100 px) is drawn on the screenshot — read x and y from the nearest gridline labels.
+- Coordinates are ABSOLUTE PIXELS in this image. Do NOT use normalized 0–1000 or 0–1 coordinates.
 - Coordinates must be within the screenshot dimensions.`}
 - STOP immediately when screenshot shows goal achieved (success/confirmation page, changed text, requested content visible). Do not over-act.
 - If same coordinates/element clicked 2+ times with no visible change, you're in a loop — try a different element or approach.
 - If truly stuck, use "error".
 - PAYMENTS & PASSWORDS: If you encounter a payment form (credit card, UPI, billing address) or a password / PIN entry field, STOP immediately. Use the "error" action: set "reason" to explain you reached a payment or password step, "completed" to what you accomplished so far, and "manual_steps" to the exact steps the user must take to finish. NEVER fill in payment details or passwords.
-- TABS: You can also manage browser tabs. For ordinary navigation use "navigate" (same tab). "open_tab" opens a NEW tab and continues there — always with a FULL url including https://. "switch_tab" moves your work to an existing tab from the OPEN TABS list — use its exact tabId (a browser tab id, NOT a numbered box). "close_tab" closes a tab. ONLY close tabs YOU opened (e.g. after finishing a side-check) or tabs the user explicitly asked to close.
+- TABS: You can also manage browser tabs. For ordinary navigation use "navigate" (same tab). "open_tab" opens a NEW tab and continues there — always with a FULL url including https://. "switch_tab" moves your work to an existing tab from the OPEN TABS list — use its exact tabId (a browser tab id, NOT a numbered box); if unsure of the id, put the tab's title or URL in "description" and it will be matched for you. "close_tab" closes a tab. ONLY close tabs YOU opened (e.g. after finishing a side-check) or tabs the user explicitly asked to close.
 - Never return a "selector" field.
 
 SCREENSHOT SIZE: ${screenshotW}px wide × ${screenshotH}px tall
@@ -1473,11 +1584,15 @@ ${hasSoM ? `{ "action": "click", "element": <number>, "description": "<what you 
 { "action": "type", "x": <pixel_x>, "y": <pixel_y>, "value": "<text>", "then_submit": <true|false>, "description": "<what field>" }`}
 { "action": "key", "x": <pixel_x_or_null>, "y": <pixel_y_or_null>, "key": "<Tab|Enter|Escape|ArrowDown|ArrowUp|Backspace>" }
 { "action": "hover", "x": <pixel_x>, "y": <pixel_y>, "description": "<why hovering>" }
+{ "action": "double_click", "x": <pixel_x>, "y": <pixel_y>, "description": "<why>" }
+{ "action": "right_click", "x": <pixel_x>, "y": <pixel_y>, "description": "<why — opens context menu>" }
+{ "action": "drag", "x": <start_x>, "y": <start_y>, "x2": <end_x>, "y2": <end_y>, "description": "<what you're dragging>" }
 { "action": "scroll", "direction": "<up|down>", "amount": <pixels> }
 { "action": "navigate", "url": "<full_url>" }
 { "action": "open_tab", "url": "<full_url>", "description": "<why a separate tab>" }
-{ "action": "switch_tab", "tabId": <tabId_from_OPEN_TABS_list> }
+{ "action": "switch_tab", "tabId": <tabId_from_OPEN_TABS_list>, "description": "<tab title or URL — used to find the tab if the tabId is wrong>" }
 { "action": "close_tab", "tabId": <tabId_to_close — omit to close the tab you are on> }
+{ "action": "note", "value": "<a fact to remember — names/numbers/prices VERBATIM. Your notepad persists across tabs and pages.>" }
 { "action": "wait", "ms": <milliseconds>, "reason": "<why>" }
 { "action": "done", "summary": "<a brief, natural reply to the user about what was accomplished — plain conversational prose, written as if you're answering them in chat. 1–3 short sentences. Do NOT use bullet points.>", "remaining": "<what the user still needs to do manually, if anything — omit if fully complete>" }
 { "action": "error", "reason": "<why you cannot proceed>", "completed": "<what you did accomplish before getting stuck>", "manual_steps": "<what the user should do to finish the task>" }`;
@@ -1489,8 +1604,28 @@ Screenshot: ${screenshotW}px × ${screenshotH}px
 Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
 
 
+  // Context parity with the DOM prompt — vision-heavy runs (PDFs, sticky
+  // vision) must not lose the change diff, page text, or conversation context.
+  if (agentState._pageDelta && history.length > 0) {
+    user += `\n\nWHAT CHANGED SINCE YOUR LAST ACTION:\n${agentState._pageDelta}`;
+  }
+  if (agentState._lastReading && agentState._lastReading.text) {
+    user += `\n\nPAGE TEXT (you requested this via read_page on ${agentState._lastReading.url}):\n${agentState._lastReading.text}`;
+  }
+
+  // Notepad — facts the agent saved across tabs/pages
+  user += formatNotesForPrompt();
+
   // Open tabs — enables switch_tab / close_tab targeting by real tabId.
   user += formatTabsForPrompt(agentState._tabsSnapshot);
+
+  // Recent chat context so the agent can resolve references like "it", "that product"
+  if (agentState.chatContext && agentState.chatContext.length > 0) {
+    user += `\n\nRECENT CHAT CONTEXT (the user was chatting about these topics before invoking the agent — use this to resolve references like "it", "that", "the same thing", etc.):`;
+    for (const msg of agentState.chatContext) {
+      user += `\n${msg.role === "user" ? "User" : "Assistant"}: ${msg.content}`;
+    }
+  }
 
   if (hasSoM) {
     user += `\n\nNUMBERED ELEMENTS (boxes drawn on screenshot):\n` + somElements.map((el, i) => {
@@ -1498,6 +1633,7 @@ Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
       if (el.text)        parts.push(`"${el.text.slice(0, 60)}"`);
       if (el.ariaLabel && !el.text) parts.push(`aria:"${el.ariaLabel.slice(0, 40)}"`);
       if (el.placeholder) parts.push(`placeholder:"${el.placeholder}"`);
+      if (el.label && !el.text && !el.ariaLabel && !el.placeholder) parts.push(`label:"${el.label.slice(0, 40)}"`);
       if (el.type)        parts.push(`type=${el.type}`);
       if (el.role)        parts.push(`role=${el.role}`);
       if (el.options) {
@@ -1520,10 +1656,20 @@ Scroll: ${pageInfo.scrollY}px / ${pageInfo.documentHeight}px`;
     if (h.clickedText) line += ` "${h.clickedText.slice(0, 40)}"`;
     if (h.clickedTag) line += `)`;
     if (h.error) line += ` ERROR: ${h.error}`;
+    if (h.stateAfter) line += ` stateAfter: ${JSON.stringify(h.stateAfter)}`;
     if (h.pageUrl) line += ` [page: ${h.pageUrl}]`;
     if (h.mode) line += ` [${h.mode}]`;
     return line;
   });
+
+  // Previous step's reasoning — same continuity the DOM tier gets
+  if (agentState.lastThinking) {
+    const stripped = agentState.lastThinking.replace(/https?:\/\/[^\s)"\]]+/g, "[URL]");
+    const sentences = stripped.split(/(?<=[.!?])\s+/).filter(Boolean);
+    const tail = sentences.slice(-3).join(" ");
+    const capped = tail.length > 400 ? tail.slice(-400) : tail;
+    user += `\n\nYOUR PREVIOUS REASONING (for continuity only — trust the screenshot and Current URL above, NOT URLs in this reasoning):\n${capped}`;
+  }
 
   // Nudge LLM to check for completion
   const urlLower = (pageInfo.url || "").toLowerCase();
@@ -1679,7 +1825,7 @@ const MULTI_WORD_ACTIONS = [
  */
 function getApiFormat(provider) {
   if (provider === "ollama_cloud" || provider === "ollama_local") return "ollama";
-  if (provider === "chatgpt" || provider === "deepseek" || provider === "grok") return "openai";
+  if (provider === "chatgpt" || provider === "deepseek" || provider === "openrouter") return "openai";
   if (provider === "claude") return "claude";
   if (provider === "gemini") return "gemini";
   if (provider === "custom") return agentState.apiFormat || "openai";
@@ -1987,8 +2133,9 @@ const ACTION_SCHEMA = (function () {
   const step = {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["click", "type", "select", "key", "hover", "scroll", "scroll_to", "wait", "navigate", "open_tab", "switch_tab", "close_tab", "done", "error"] },
+      action: { type: "string", enum: ["click", "double_click", "right_click", "type", "paste", "copy", "select", "key", "hover", "drag", "scroll", "scroll_to", "read_page", "note", "look", "wait", "navigate", "open_tab", "switch_tab", "close_tab", "download", "upload_file", "done", "error"] },
       id: { type: "string", description: "Element id from the Interactive Elements list (e.g. \"12\" or \"3:7\")" },
+      to_id: { type: "string", description: "Target element id for drag" },
       value: { type: "string" },
       url: { type: "string" },
       key: { type: "string" },
@@ -2000,6 +2147,8 @@ const ACTION_SCHEMA = (function () {
       element: { type: "integer", description: "Numbered Set-of-Marks box (vision mode only)" },
       x: { type: "integer" },
       y: { type: "integer" },
+      x2: { type: "integer", description: "Drag end x" },
+      y2: { type: "integer", description: "Drag end y" },
       tabId: { type: "integer" },
       summary: { type: "string" },
       remaining: { type: "string" },
@@ -2071,6 +2220,11 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
       "Content-Type": "application/json",
       "Authorization": "Bearer " + apiKey
     };
+    if (provider === "openrouter") {
+      // Optional OpenRouter attribution headers — names the app in their dashboard
+      headers["HTTP-Referer"] = "https://profoncode-debug.github.io/WebAgent_Labs/";
+      headers["X-Title"] = "WebAgent Labs";
+    }
 
     const gptMsgs = messages.map((m, i) => {
       if (i === messages.length - 1 && screenshotBase64) {
@@ -2092,8 +2246,9 @@ async function callLLM(messages, model, label, screenshotBase64, options) {
       max_tokens: 4096
     };
     if (forceJson) {
-      // OpenAI proper supports full json_schema; DeepSeek/Grok/custom endpoints
-      // often only accept json_object — don't 400 them.
+      // OpenAI proper supports full json_schema; DeepSeek/OpenRouter/custom
+      // endpoints route to arbitrary models that may only accept json_object —
+      // don't 400 them.
       bodyObj.response_format = (provider === "chatgpt")
         ? { type: "json_schema", json_schema: { name: "agent_action", schema: ACTION_SCHEMA } }
         : { type: "json_object" };
@@ -2739,7 +2894,6 @@ chrome.runtime.onConnect.addListener((port) => {
     const post = (m) => { try { port.postMessage(m); } catch { /* port closed */ } };
     const text = msg.text;
     const tabId = (msg.tabId != null) ? msg.tabId : null;
-    const mode = msg.mode === "pro" ? "pro" : "quick";
 
     if (!text) { post({ type: "CHAT_ERROR", error: "Empty message." }); finished = true; return; }
 
@@ -2760,8 +2914,9 @@ chrome.runtime.onConnect.addListener((port) => {
       }
 
       let screenshot = null;
-      // Pro mode attaches a screenshot by choice; PDF mode needs one (no DOM text).
-      if ((mode === "pro" || chatState.pdfMode) && tabId != null) {
+      // Auto: visual pages (PDF/canvas) always need one; otherwise attach when
+      // the question itself is about something visual.
+      if ((chatState.pdfMode || chatNeedsScreenshot(text)) && tabId != null) {
         try { screenshot = await captureScreenshot(tabId); } catch { screenshot = null; }
       }
 
@@ -2933,10 +3088,16 @@ function checkEscalation(action, result, prevEntry, pageState) {
   // into the same field (a second search) is not a cycle.
   const cycleKey = (a) => a.action + "|" +
     (a.id != null ? String(a.id) : a.selector || a.url || (a.value ? a.value.slice(0, 30) : "") || "") +
-    (a.action === "type" ? "|" + String(a.value || "").slice(0, 30) : "");
+    (a.action === "type" ? "|" + String(a.value || "").slice(0, 30) : "") +
+    // Tab actions must be keyed by WHICH tab — otherwise switching between two
+    // different tabs (a legit compare workflow) false-positives as a cycle.
+    (TAB_ACTIONS.has(a.action) ? "|" + String(a.tabId != null ? a.tabId : (a.tabTarget != null ? a.tabTarget : "")) : "");
   const currentKey = cycleKey(action);
   const repeatCount = last6.filter(h => cycleKey(h) === currentKey).length;
-  if (repeatCount >= 2 || (repeatCount >= 1 && action.action === "type")) {
+  // read_page/copy are informational and self-guarded at dispatch — their keys
+  // carry no target, so the window check would false-positive on legit re-use.
+  const cycleExempt = action.action === "read_page" || action.action === "copy";
+  if (!cycleExempt && (repeatCount >= 2 || (repeatCount >= 1 && action.action === "type"))) {
     return { should: true, reason: '"' + action.action + '" on same target repeated ' + (repeatCount + 1) + '\u00d7 in last ' + (last6.length + 1) + ' steps \u2014 cycle detected. Switching to vision.' };
   }
 
@@ -2994,7 +3155,15 @@ function stepFailed(action, result) {
 }
 
 function validateVisionAction(action, hasSoM) {
-  if (action.action === "click" || action.action === "type") {
+  if (action.action === "drag") {
+    const nums = [action.x, action.y, action.x2, action.y2];
+    if (!nums.every(v => typeof v === "number" && isFinite(v))) {
+      return 'Vision "drag" needs numeric x, y, x2 and y2.';
+    }
+    return null;
+  }
+  if (action.action === "click" || action.action === "type" ||
+      action.action === "double_click" || action.action === "right_click") {
     const hasElement = action.element != null;
     const hasCoords  = action.x != null && action.y != null;
     if (hasSoM && !hasElement && !hasCoords) {
@@ -3062,11 +3231,25 @@ async function readFieldValue(tabId, selector, hints, frameId) {
 }
 
 function valuesMatch(fieldValue, typed) {
-  const norm = s => String(s).replace(/\s+/g, " ").trim().toLowerCase();
-  return norm(fieldValue).includes(norm(typed));
+  // Compare CONTENT only. Sites reformat while you type — phone masks insert
+  // spaces, card fields insert dashes, autocompletes append " (XYZ)". Those
+  // are NOT typing failures, so strip everything but letters/digits.
+  const norm = s => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const t = norm(typed);
+  if (!t) return true; // nothing comparable to verify (punctuation-only value)
+  return norm(fieldValue).includes(t);
 }
 
 // Fallback typing: real per-character key events for inputs that ignore insertText
+// Ask the content script to snap an approximate vision coordinate onto the
+// interactive element beneath it. Returns null when unavailable (PDFs, iframes).
+async function snapPoint(tabId, x, y, forInput) {
+  try {
+    const r = await sendToTab(tabId, { type: "SNAP_POINT", x: x, y: y, forInput: !!forInput }, 0);
+    return (r && r.success) ? r : null;
+  } catch { return null; }
+}
+
 async function cdpTypePerChar(text) {
   for (const ch of String(text)) {
     await cdpKeyPress(ch);
@@ -3161,6 +3344,12 @@ async function dispatchDOMActionCDP(tabId, action) {
       // VERIFY the text stuck; retry once with real per-character keystrokes
       let readBack = await readFieldValue(tabId, selector, action._hints, frameId);
       if (readBack != null && !valuesMatch(readBack, action.value)) {
+        // Framework-controlled inputs settle their value a tick later —
+        // re-read once before doing anything destructive.
+        await sleep(250);
+        readBack = await readFieldValue(tabId, selector, action._hints, frameId);
+      }
+      if (readBack != null && !valuesMatch(readBack, action.value)) {
         await cdpSelectAll(); await sleep(40);
         await cdpKeyPress("Backspace"); await sleep(40);
         await cdpTypePerChar(action.value);
@@ -3193,6 +3382,65 @@ async function dispatchDOMActionCDP(tabId, action) {
       await cdpClick(info.x, info.y);
       await sleep(300);
       return { success: true, action: "select", selector: action.selector, note: "Clicked custom dropdown to open." };
+    }
+
+    case "double_click": {
+      const info = await getElementCenter(tabId, selector, action._hints, frameId);
+      await cdpHover(info.x, info.y);
+      await sleep(50);
+      await cdpDoubleClick(info.x, info.y);
+      await sleep(100);
+      const dcRes = { success: true, action: "double_click", selector: action.selector, description: action.description || "" };
+      const dcAfter = await getElementSnapshotAfter(tabId, selector, action._hints, frameId);
+      if (dcAfter && dcAfter.snapshot) dcRes.stateAfter = dcAfter.snapshot;
+      return dcRes;
+    }
+
+    case "right_click": {
+      const info = await getElementCenter(tabId, selector, action._hints, frameId);
+      await cdpHover(info.x, info.y);
+      await sleep(50);
+      await cdpRightClick(info.x, info.y);
+      await sleep(150);
+      return { success: true, action: "right_click", selector: action.selector, description: action.description || "" };
+    }
+
+    case "paste": {
+      // Bulk text insert — one operation instead of keystrokes. Rich editors
+      // (contenteditable) go through the content script's execCommand path.
+      const info = await getElementCenter(tabId, selector, action._hints, frameId);
+      if (info.isContentEditable) {
+        return await sendToTabRobust(tabId, { type: "EXECUTE_ACTION", action: Object.assign({}, action, { selector }) }, frameId);
+      }
+      await cdpClick(info.x, info.y);
+      await sleep(150);
+      await cdpSelectAll();
+      await sleep(50);
+      await cdpKeyPress("Backspace");
+      await sleep(50);
+      await cdpType(action.value); // Input.insertText — instant bulk insert
+      await sleep(80);
+      const pReadBack = await readFieldValue(tabId, selector, action._hints, frameId);
+      const pNorm = s => String(s == null ? "" : s).replace(/\s+/g, " ").trim().toLowerCase();
+      if (pReadBack != null && !pNorm(pReadBack).includes(pNorm(action.value).slice(0, 60))) {
+        // Didn't stick — let the content script's insertText path try instead
+        return await sendToTabRobust(tabId, { type: "EXECUTE_ACTION", action: Object.assign({}, action, { selector }) }, frameId);
+      }
+      if (action.then_submit) { await sleep(100); await cdpKeyPress("Enter"); }
+      return { success: true, action: "paste", selector: action.selector, value: action.value, effectObserved: pReadBack != null };
+    }
+
+    case "drag": {
+      const from = await getElementCenter(tabId, selector, action._hints, frameId);
+      let tx = action.x2, ty = action.y2;
+      if (action.to_id != null) {
+        const toInfo = await getElementCenter(tabId, `[data-agent-id="${action.to_id}"]`, null, frameId);
+        tx = toInfo.x; ty = toInfo.y;
+      }
+      if (tx == null || ty == null) throw new Error("drag needs to_id or x2/y2 target coordinates");
+      await cdpDrag(from.x, from.y, tx, ty);
+      await sleep(200);
+      return { success: true, action: "drag", selector: action.selector, description: action.description || "", stateAfter: { draggedTo: Math.round(tx) + "," + Math.round(ty) } };
     }
 
     case "key": {
@@ -3265,18 +3513,29 @@ async function dispatchVisionActionCDP(tabId, action) {
   // Coordinate-based actions
   switch (action.action) {
     case "click": {
-      const x = action._somFallbackX != null ? action._somFallbackX : action.x;
-      const y = action._somFallbackY != null ? action._somFallbackY : action.y;
+      let x = action._somFallbackX != null ? action._somFallbackX : action.x;
+      let y = action._somFallbackY != null ? action._somFallbackY : action.y;
       if (x == null || y == null) throw new Error("No coordinates for vision click");
+      // Snap the model's approximate point to the interactive element under it,
+      // and learn WHAT we're about to hit for the history feedback.
+      const snap = await snapPoint(tabId, x, y, false);
+      if (snap && snap.snapped) { x = snap.x; y = snap.y; }
       await cdpHover(x, y);
       await sleep(50);
       await cdpClick(x, y);
-      return { success: true, action: "click", x, y, description: action.description || "" };
+      const res = { success: true, action: "click", x, y, description: action.description || "" };
+      // Knowing WHAT we hit is target feedback, NOT evidence the click had an
+      // effect — never set effectObserved here or loop detectors go blind.
+      if (snap && snap.tag) { res.clickedTag = snap.tag; res.clickedText = snap.text || ""; }
+      return res;
     }
     case "type": {
-      const x = action._somFallbackX != null ? action._somFallbackX : action.x;
-      const y = action._somFallbackY != null ? action._somFallbackY : action.y;
+      let x = action._somFallbackX != null ? action._somFallbackX : action.x;
+      let y = action._somFallbackY != null ? action._somFallbackY : action.y;
       if (x == null || y == null) throw new Error("No coordinates for vision type");
+      // Snap onto the actual input element near the model's point
+      const tSnap = await snapPoint(tabId, x, y, true);
+      if (tSnap && tSnap.snapped) { x = tSnap.x; y = tSnap.y; }
 
       // Click to focus the input
       await cdpClick(x, y);
@@ -3312,6 +3571,10 @@ async function dispatchVisionActionCDP(tabId, action) {
       // VERIFY against the focused element; retry once with real keystrokes
       let vReadBack = await readFieldValue(tabId, null, null, 0);
       if (vReadBack != null && !valuesMatch(vReadBack, action.value)) {
+        await sleep(250); // controlled inputs settle a tick later — re-read first
+        vReadBack = await readFieldValue(tabId, null, null, 0);
+      }
+      if (vReadBack != null && !valuesMatch(vReadBack, action.value)) {
         await cdpSelectAll(); await sleep(40);
         await cdpKeyPress("Backspace"); await sleep(40);
         await cdpTypePerChar(action.value);
@@ -3339,6 +3602,40 @@ async function dispatchVisionActionCDP(tabId, action) {
       const y = action.y != null ? action.y : 0;
       await cdpHover(x, y);
       return { success: true, action: "hover", x, y };
+    }
+    case "double_click": {
+      let x = action.x, y = action.y;
+      if (x == null || y == null) throw new Error("No coordinates for vision double_click");
+      const dSnap = await snapPoint(tabId, x, y, false);
+      if (dSnap && dSnap.snapped) { x = dSnap.x; y = dSnap.y; }
+      await cdpHover(x, y);
+      await sleep(50);
+      await cdpDoubleClick(x, y);
+      const dRes = { success: true, action: "double_click", x, y, description: action.description || "" };
+      if (dSnap && dSnap.tag) { dRes.clickedTag = dSnap.tag; dRes.clickedText = dSnap.text || ""; }
+      return dRes;
+    }
+    case "right_click": {
+      let x = action.x, y = action.y;
+      if (x == null || y == null) throw new Error("No coordinates for vision right_click");
+      const rSnap = await snapPoint(tabId, x, y, false);
+      if (rSnap && rSnap.snapped) { x = rSnap.x; y = rSnap.y; }
+      await cdpRightClick(x, y);
+      const rRes = { success: true, action: "right_click", x, y, description: action.description || "" };
+      if (rSnap && rSnap.tag) { rRes.clickedTag = rSnap.tag; rRes.clickedText = rSnap.text || ""; }
+      return rRes;
+    }
+    case "drag": {
+      if (action.x == null || action.y == null || action.x2 == null || action.y2 == null) {
+        throw new Error("Vision drag needs x, y, x2 and y2");
+      }
+      // Snap only the START point (grab handles are small); the end is a position
+      let sx = action.x, sy = action.y;
+      const gSnap = await snapPoint(tabId, sx, sy, false);
+      if (gSnap && gSnap.snapped) { sx = gSnap.x; sy = gSnap.y; }
+      await cdpDrag(sx, sy, action.x2, action.y2);
+      await sleep(200);
+      return { success: true, action: "drag", x: sx, y: sy, stateAfter: { draggedTo: action.x2 + "," + action.y2 } };
     }
     case "scroll": {
       let cx = 400, cy = 300;
@@ -3370,7 +3667,145 @@ async function dispatchVisionActionCDP(tabId, action) {
  * ACTION DISPATCH (synthetic fallback)
  * ═══════════════════════════════════════════ */
 
+// ── Agent notepad: run-scoped working memory. Notes survive tab switches,
+// navigations, and tier changes; they're injected into every prompt. ──
+function saveAgentNote(action) {
+  const txt = String(action.value || action.text || action.reason || "").trim().slice(0, 300);
+  if (!txt) return { success: false, action: "note", error: 'note needs a "value" — the fact to remember.' };
+  agentState._notes = agentState._notes || [];
+  if (agentState._notes.indexOf(txt) === -1) agentState._notes.push(txt);
+  if (agentState._notes.length > 15) agentState._notes = agentState._notes.slice(-15);
+  return { success: true, action: "note", stateAfter: { noted: txt.slice(0, 80), totalNotes: agentState._notes.length }, effectObserved: true };
+}
+
+function formatNotesForPrompt() {
+  const notes = agentState._notes || [];
+  if (notes.length === 0) return "";
+  let block = "\n\nYOUR NOTEPAD (facts you saved with \"note\" — they persist across tabs and pages; use them for comparisons and your final summary):";
+  for (let i = 0; i < notes.length; i++) block += "\n" + (i + 1) + ". " + notes[i];
+  return block;
+}
+
 async function dispatchDOMAction(tabId, action) {
+  // ── note: pure state op, touches no page ──
+  if (action.action === "note") return saveAgentNote(action);
+
+  // ── read_page: put the page's content into the agent's context ──
+  // BOTH sources, always: DOM text extraction (whole page, free) AND a vision
+  // transcription of the visible screenshot (catches canvas/PDF/image content,
+  // layout state, and anything extraction misses). Combined into one PAGE TEXT
+  // block for the next prompts.
+  if (action.action === "read_page") {
+    let curUrl = "";
+    try { curUrl = (await chrome.tabs.get(tabId)).url || ""; } catch {}
+    // Reads include a viewport screenshot — re-reading after a scroll is
+    // legit, so only refuse an exact repeat at the same scroll position.
+    let scrollNow = -1;
+    try { scrollNow = (await getPageInfo(tabId)).scrollY; } catch {}
+    if (agentState._lastReading && agentState._lastReading.url === curUrl &&
+        agentState._lastReading.scrollY === scrollNow) {
+      return { success: false, action: "read_page", error: "You already read this page at this scroll position — its text is in the PAGE TEXT section of your context. Scroll first to read new content." };
+    }
+
+    // Source 1: extracted DOM text (whole page)
+    let text = "";
+    let srcUrl = curUrl;
+    try {
+      const summary = await capturePageSummary(tabId);
+      text = String((summary && summary.text) || "").trim();
+      if (summary && summary.url) srcUrl = summary.url;
+    } catch { text = ""; }
+
+    // Source 2: vision transcription of the visible screenshot
+    let visText = "";
+    const vm = agentState._visionUnsupported ? "" : (agentState.visionModel || "").trim();
+    if (vm) {
+      try {
+        const shot = await captureScreenshot(tabId);
+        if (shot) {
+          let dsShot = shot;
+          try {
+            const pi = await getPageInfo(tabId);
+            dsShot = await downscaleScreenshot(shot, pi.viewportWidth, pi.viewportHeight);
+          } catch {
+            try {
+              const tab = await chrome.tabs.get(tabId);
+              if (tab.width) dsShot = await downscaleScreenshot(shot, tab.width, tab.height || 800);
+            } catch { /* full-res shot is fine too */ }
+          }
+          const focus = action.reason || agentState.goal || "";
+          const read = await callLLM([
+            { role: "system", content: "You read web pages from screenshots. Transcribe the visible information as plain text — names, numbers, prices, dates and labels VERBATIM. Ignore ads, cookie banners and browser chrome." + (focus ? " Pay special attention to anything related to: " + focus : "") },
+            { role: "user", content: "Read this screenshot and report what the page says." }
+          ], vm, "ReadPage-Vision", dsShot, { forceJson: false, timeout: 60000 });
+          visText = String((read && read._rawContent) || "").trim();
+        }
+      } catch (e) {
+        if (isImageRejectionError(e.message)) agentState._visionUnsupported = true;
+      }
+    }
+
+    if (!text && !visText) throw new Error("Could not read this page — no extractable text and no visual read available.");
+
+    // Combine: screenshot transcription first (it reflects what's actually on
+    // screen right now), extracted text after (full-page depth).
+    let combined = "";
+    if (visText) combined += "[WHAT THE VISIBLE SCREEN SHOWS — vision transcription]\n" + visText.slice(0, 1800);
+    if (text) combined += (combined ? "\n\n[FULL PAGE TEXT — extracted]\n" : "") + text.slice(0, combined ? 2200 : 3500);
+    agentState._lastReading = { url: srcUrl || curUrl, text: combined, scrollY: scrollNow };
+    return {
+      success: true, action: "read_page",
+      stateAfter: { readChars: combined.length, note: "page content added to your context (screenshot transcription + extracted text). Scroll and read_page again for content below the fold." },
+      effectObserved: true
+    };
+  }
+
+  // ── download: save a file via the browser's download manager ──
+  if (action.action === "download") {
+    let url = action.url || (action._hints && action._hints.href) || "";
+    if (!url) { try { url = (await chrome.tabs.get(tabId)).url || ""; } catch {} }
+    if (!url || !/^https?:/i.test(url)) return { success: false, action: "download", error: "No downloadable URL — give a direct file url or the id of a link element." };
+    const dlId = await new Promise((resolve, reject) => {
+      chrome.downloads.download({ url }, id => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else resolve(id);
+      });
+    });
+    // Poll up to 20s for completion (don't block the run forever on big files)
+    for (let i = 0; i < 20; i++) {
+      await sleep(1000);
+      const [item] = await chrome.downloads.search({ id: dlId });
+      if (item && item.state === "complete") {
+        agentState._lastDownloadPath = item.filename || "";
+        const shortName = (item.filename || "").split(/[\\/]/).pop();
+        return { success: true, action: "download", stateAfter: { downloaded: shortName }, effectObserved: true };
+      }
+      if (item && item.state === "interrupted") {
+        return { success: false, action: "download", error: "Download interrupted: " + (item.error || "unknown") };
+      }
+    }
+    return { success: true, action: "download", stateAfter: { downloading: "still in progress in the background" } };
+  }
+
+  // ── upload_file: defeat the native file picker via CDP setFileInputFiles ──
+  if (action.action === "upload_file") {
+    if (!debuggerState.attached || debuggerState.tabId !== tabId) {
+      return { success: false, action: "upload_file", error: "File upload needs the debugger attached." };
+    }
+    let path = action.value || "";
+    if (!path || /^last_download$/i.test(path)) path = agentState._lastDownloadPath || "";
+    if (!path) return { success: false, action: "upload_file", error: "No file available — download a file first in this run, or the user must provide an absolute path in the goal." };
+    if (!action.selector || /"\d+:\d+"/.test(action.selector)) {
+      return { success: false, action: "upload_file", error: "upload_file needs the id of a file input on the main page (iframe inputs unsupported)." };
+    }
+    const { root } = await cdpSend("DOM.getDocument", { depth: 1 });
+    const { nodeId } = await cdpSend("DOM.querySelector", { nodeId: root.nodeId, selector: action.selector });
+    if (!nodeId) return { success: false, action: "upload_file", error: "File input not found: " + action.selector };
+    await cdpSend("DOM.setFileInputFiles", { files: [path], nodeId: nodeId });
+    const shortName = path.split(/[\\/]/).pop();
+    return { success: true, action: "upload_file", stateAfter: { attachedFile: shortName }, effectObserved: true };
+  }
+
   // scroll_to needs no trusted events — direct content-script path
   if (action.action === "scroll_to") {
     const okS = await ensureContentScript(tabId);
@@ -3419,6 +3854,12 @@ async function dispatchDOMAction(tabId, action) {
 }
 
 async function dispatchVisionAction(tabId, action) {
+  // note is a pure state op — no page interaction, works on any tier
+  if (action.action === "note") return saveAgentNote(action);
+  // "look" at the vision tier is a no-op — it's already looking at a screenshot
+  if (action.action === "look") {
+    return { success: true, action: "look", stateAfter: { note: "Already on the visual tier — the screenshot IS the look. Pick a concrete action." } };
+  }
   // Try CDP path first for trusted events
   if (debuggerState.attached && debuggerState.tabId === tabId) {
     try {
@@ -3479,10 +3920,14 @@ async function dispatchVisionAction(tabId, action) {
     return await sendToTabRobust(tabId, { type: "EXECUTE_VISION_ACTION", action: targetAction }, targetFrameId);
   }
   // key and hover: no iframe routing needed — dispatch to main frame
-  if (action.action === "key" || action.action === "hover") {
+  if (action.action === "key" || action.action === "hover" ||
+      action.action === "double_click" || action.action === "right_click") {
     const ok = await ensureContentScript(tabId);
     if (!ok) throw new Error("Content script not available.");
     return await sendToTabRobust(tabId, { type: "EXECUTE_VISION_ACTION", action }, 0);
+  }
+  if (action.action === "drag") {
+    return { success: false, error: "Drag needs the debugger (CDP) — it isn't available right now." };
   }
   return { success: false, error: "Unknown vision action: " + action.action };
 }
@@ -3506,14 +3951,87 @@ function waitForTabLoad(tabId, timeout) {
  * VISION — single attempt with configurable SoM cap
  * ═══════════════════════════════════════════ */
 
+// Vision models frequently answer in NORMALIZED coordinate spaces — 0–1
+// fractions or the Qwen/Gemini-style 0–1000 grid — no matter what the prompt
+// says. Detect and rescale instead of clicking a "random" top-left point.
+function normalizeVisionCoords(action, cssW, cssH) {
+  const xs = [action.x, action.x2].filter(v => v != null).map(Number);
+  const ys = [action.y, action.y2].filter(v => v != null).map(Number);
+  if (xs.length === 0 || ys.length === 0) return action;
+  const all = xs.concat(ys);
+  if (!all.every(v => isFinite(v))) return action;
+
+  let space = null;
+  let fx = 1, fy = 1;
+  const allFractional = all.every(v => v >= 0 && v <= 1) && all.some(v => v % 1 !== 0);
+  const outOfBounds = xs.some(v => v > cssW) || ys.some(v => v > cssH);
+  const fits1000 = all.every(v => v <= 1000);
+  if (allFractional) {
+    fx = cssW; fy = cssH; space = "0-1 fractions";
+  } else if (outOfBounds && fits1000) {
+    fx = cssW / 1000; fy = cssH / 1000; space = "0-1000 grid";
+  }
+
+  const clampX = v => Math.max(1, Math.min(Math.round(v), cssW - 2));
+  const clampY = v => Math.max(1, Math.min(Math.round(v), cssH - 2));
+  const upd = {};
+  if (action.x != null) upd.x = clampX(Number(action.x) * fx);
+  if (action.y != null) upd.y = clampY(Number(action.y) * fy);
+  if (action.x2 != null) upd.x2 = clampX(Number(action.x2) * fx);
+  if (action.y2 != null) upd.y2 = clampY(Number(action.y2) * fy);
+
+  if (space) {
+    broadcastLog({ kind: "system", label: "Vision Coords Rescaled", data: { from: { x: action.x, y: action.y, x2: action.x2, y2: action.y2 }, to: upd, detected: space, viewport: cssW + "x" + cssH } });
+  }
+  return Object.assign({}, action, upd);
+}
+
+// Ruler grid for the raw-coordinate tier: pixel estimates improve dramatically
+// when the image carries its own labeled coordinate system.
+async function drawCoordinateGrid(base64, w, h) {
+  try {
+    const blob = await (await fetch("data:image/png;base64," + base64)).blob();
+    const bitmap = await createImageBitmap(blob);
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    bitmap.close();
+    // Neutral dark ruler labels — deliberately NOT any SoM badge colour, so the
+    // model can't mistake a ruler number (100, 200, …) for an element number.
+    ctx.font = "bold 10px sans-serif";
+    for (let gx = 100; gx < w; gx += 100) {
+      ctx.fillStyle = "rgba(0,0,0,.14)";      ctx.fillRect(gx, 0, 1, h);
+      ctx.fillStyle = "rgba(255,255,255,.20)"; ctx.fillRect(gx + 1, 0, 1, h);
+      ctx.fillStyle = "rgba(15,23,42,0.82)"; ctx.fillRect(gx - 15, 2, 30, 13);
+      ctx.fillStyle = "#E2E8F0"; ctx.textAlign = "center"; ctx.fillText(String(gx), gx, 12);
+    }
+    for (let gy = 100; gy < h; gy += 100) {
+      ctx.fillStyle = "rgba(0,0,0,.14)";      ctx.fillRect(0, gy, w, 1);
+      ctx.fillStyle = "rgba(255,255,255,.20)"; ctx.fillRect(0, gy + 1, w, 1);
+      ctx.fillStyle = "rgba(15,23,42,0.82)"; ctx.fillRect(2, gy - 6, 32, 13);
+      ctx.fillStyle = "#E2E8F0"; ctx.textAlign = "left"; ctx.fillText(String(gy), 5, gy + 4);
+    }
+    const out = await canvas.convertToBlob({ type: "image/png" });
+    const buf = await out.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin);
+  } catch (e) {
+    return base64; // grid is an enhancement — never block on it
+  }
+}
+
 // HTTP error from a model that can't take image input (e.g. deepseek-chat,
-// grok-3-mini, text-only Ollama models). Retrying is futile — disable vision
+// text-only OpenRouter/Ollama models). Retrying is futile — disable vision
 // for the rest of the run and tell the user what to configure.
 function isImageRejectionError(msg) {
   return /\b(4\d\d|500)\b/.test(msg || "") && /image|vision|multimodal/i.test(msg || "");
 }
 
-async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot = null) {
+async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 60, preShot = null) {
   agentState._escalations = (agentState._escalations || 0) + 1;
   broadcastLog({ kind: "system", label: "Escalating to Vision", data: { reason: reason, visionModel: vm, provider: agentState.provider } });
   broadcastStatus({ status: "capturing", message: "Step " + agentState.step + ": Capturing screenshot…" });
@@ -3552,6 +4070,12 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot
   const cssH = pageInfo.viewportHeight;
   const screenshot = await downscaleScreenshot(rawScreenshot, cssW, cssH);
 
+  // Cache the clean shot: if this attempt fails WITHOUT dispatching anything
+  // (parse failure, loop guard, resolve error), the page is unchanged and the
+  // next tier can reuse it instead of re-capturing (captureVisibleTab is
+  // rate-limited). Invalidated the moment an action is dispatched.
+  agentState._visionShotCache = { shot: screenshot, url: pageInfo.url, t: Date.now() };
+
   broadcastLog({
     kind: "page_state",
     label: "Page Info (Vision)",
@@ -3564,11 +4088,23 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot
   });
 
   // ── Set-of-Marks: capture in-viewport elements and annotate the screenshot ──
+  // The ruler grid goes on EVERY vision shot: numbered boxes cover only the
+  // top-ranked elements, so unnumbered targets are clicked by raw coordinates
+  // — the grid gives those clicks a reference frame.
   let somElements = [];
   let somTotal = 0;
-  let visionScreenshot = screenshot;
+  let visionScreenshot = await drawCoordinateGrid(screenshot, cssW, cssH);
   try {
     const pageState = await capturePageState(tabId);
+    // Keep the WHAT CHANGED diff fresh on vision-only steps (sticky vision /
+    // PDF paths skip the DOM tier, which normally computes it).
+    const prevEntry = agentState.history.length > 0 ? agentState.history[agentState.history.length - 1] : null;
+    agentState._pageDelta = computePageDelta(agentState._lastObs, pageState, prevEntry);
+    agentState._lastObs = {
+      url: pageState.url,
+      title: pageState.title,
+      count: pageState.totalCaptured || pageState.elements.length
+    };
     // Exclude iframe elements: their bounds are in the IFRAME's coordinate
     // space, so numbered boxes would land in the wrong place on the main-frame
     // screenshot. Raw x/y clicks still reach iframes via coordinate translation.
@@ -3576,17 +4112,22 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot
     somTotal = viewportElements.length;
     somElements = rankElements(viewportElements, goal, cssH).slice(0, somCap);
     if (somElements.length > 0) {
-      visionScreenshot = await annotateScreenshot(screenshot, somElements, cssW, cssH);
-      broadcastLog({ kind: "system", label: "Set-of-Marks", data: { elements: somElements.length } });
+      // Boxes go ON TOP of the gridded image so both reference systems coexist
+      visionScreenshot = await annotateScreenshot(visionScreenshot, somElements, cssW, cssH);
+      broadcastLog({ kind: "system", label: "Set-of-Marks", data: { elements: somElements.length, of: somTotal } });
     }
   } catch (err) {
+    agentState._pageDelta = ""; // can't diff an uncapturable page — don't show a stale one
     broadcastLog({ kind: "system", label: "SoM Skipped", data: { error: err.message } });
   }
 
   // Send a small thumbnail of what the agent sees to the side panel (not stored
   // in agentState.logs — broadcast only, to keep memory flat).
   try {
-    const thumbW = 360;
+    // 720px keeps the log preview actually inspectable (badge numbers and page
+    // text stay readable) while staying well under message-size limits. The
+    // MODEL gets the full-resolution visionScreenshot, not this copy.
+    const thumbW = Math.min(720, cssW);
     const thumbH = Math.max(1, Math.round(cssH * (thumbW / cssW)));
     const thumb = await downscaleScreenshot(visionScreenshot, thumbW, thumbH);
     chrome.runtime.sendMessage({ type: "AGENT_VISION_SHOT", thumb: thumb, step: agentState.step }).catch(() => {});
@@ -3631,16 +4172,36 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot
     return null;
   }
 
+  // Persist this step's reasoning — the next step (DOM or vision) reads it
+  // as YOUR PREVIOUS REASONING, same continuity the DOM tier maintains.
+  if (action._thinking) agentState.lastThinking = action._thinking;
+
   // Browser-level tab actions can't be dispatched as vision input events —
   // hand them back to the loop, which owns tab re-binding and the debugger.
   if (TAB_ACTIONS.has(action.action)) {
     return { action: action, result: null, historyEntry: null, _tabAction: true };
   }
 
+  // Models frequently emit numbers as strings ("x": "512") — coerce before
+  // validating so a stringly-typed but perfectly good action isn't rejected.
+  for (const nk of ["x", "y", "x2", "y2", "element", "ms", "amount", "tabId"]) {
+    if (typeof action[nk] === "string" && action[nk].trim() !== "" && isFinite(Number(action[nk]))) {
+      action[nk] = Number(action[nk]);
+    }
+  }
+
   const validErr = validateVisionAction(action, somElements.length > 0);
   if (validErr) {
     broadcastLog({ kind: "error", label: "Vision Response Invalid", data: { error: validErr, action: action } });
     return null;
+  }
+
+  // Raw tier: an element number with no coordinates is meaningless (there are
+  // no numbered boxes) — fail with a correctable message instead of throwing.
+  if (action.element != null && somElements.length === 0 && action.x == null && action.y == null) {
+    action = Object.assign({}, action, {
+      _resolveError: "There are no numbered boxes on this screenshot — use x/y pixel coordinates read from the red grid labels."
+    });
   }
 
   // ── Resolve element number → selector (preferred) or CSS coords fallback ──
@@ -3668,7 +4229,40 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot
       });
     }
   }
-  // Raw x/y from LLM — already in CSS pixels, no scaling needed.
+  // Raw x/y from the LLM: detect normalized coordinate spaces (0–1 / 0–1000)
+  // and rescale to real viewport pixels, then clamp into bounds.
+  if (!action._somSelector && (action.x != null || action.y != null)) {
+    action = normalizeVisionCoords(action, cssW, cssH);
+  }
+
+  // ── Loop guard ──
+  // Vision steps bypass the DOM tier's escalation detectors, so a click that
+  // "succeeds" without doing anything could repeat at this tier forever. If the
+  // PREVIOUS step was the same vision action on the same target, on the same
+  // URL, with no observed effect — fail this attempt WITHOUT dispatching. The
+  // loop then falls through to the next tier (SoM → raw coordinates), or ends
+  // with a graceful progress report instead of burning steps.
+  const prevVis = agentState.history.length > 0 ? agentState.history[agentState.history.length - 1] : null;
+  if (prevVis && prevVis.mode === "vision" && prevVis.result === "success" &&
+      prevVis.action === action.action && prevVis.pageUrl === pageInfo.url &&
+      !prevVis.stateAfter && !prevVis.urlChanged) {
+    const sameCoords = action.x != null && prevVis.x != null &&
+      Math.abs(action.x - prevVis.x) < 12 && Math.abs(action.y - prevVis.y) < 12;
+    const sameDesc = !!(action.description && prevVis.description &&
+      String(action.description).trim().toLowerCase() === String(prevVis.description).trim().toLowerCase());
+    const sameVal = action.action === "type" && !!action.value && prevVis.value === action.value;
+    if (sameCoords || sameDesc || sameVal) {
+      broadcastLog({
+        kind: "system", label: "Vision Repeat Blocked",
+        data: { action: action.action, target: action.description || (action.x != null ? "(" + action.x + "," + action.y + ")" : ""), note: "Same vision action on the same target as last step, with no visible effect — demoting to the next tier." }
+      });
+      return {
+        action: action,
+        result: { success: false, error: "Repeated the same vision action on the same target with no effect." },
+        historyEntry: null
+      };
+    }
+  }
 
   broadcastStatus({
     status: "acting",
@@ -3681,6 +4275,7 @@ async function _attemptVisionOnce(tabId, goal, reason, vm, somCap = 160, preShot
   if (action._resolveError) {
     result = { success: false, error: action._resolveError };
   } else {
+    agentState._visionShotCache = null; // about to act — the cached shot is stale
     try { result = await dispatchVisionAction(tabId, action); }
     catch (err) { result = { success: false, error: err.message }; }
   }
@@ -3761,8 +4356,28 @@ async function buildChatContextForTab(tabId) {
     return { systemPrompt, summary: null, tabUrl, pageTitle: "New Tab", pageUrl: tabUrl, preview: "" };
   }
 
-  const summary = await capturePageSummary(tabId);
-  if (!summary) throw new Error("Could not capture page content.");
+  let summary = null;
+  try { summary = await capturePageSummary(tabId); } catch { summary = null; }
+
+  // Text extraction failed (canvas-rendered app, protected frame, injection
+  // blocked) — do NOT surface an error to the user. Fall back silently to
+  // screenshot-per-turn chat, the same machinery the PDF path uses.
+  if (!summary || !(summary.text || "").trim()) {
+    const visualSummary = {
+      url: tabUrl,
+      title: tabTitle || "Current page",
+      text: "(This page's text could not be extracted — it may be rendered on canvas or inside a protected frame. Instead, a screenshot of the currently visible part of the page is attached to each user message. Answer from the screenshot. If the user asks about something that isn't visible, ask them to scroll to it and ask again. Do not mention text-extraction problems — just answer from what you see.)"
+    };
+    return {
+      systemPrompt: buildChatSystemPrompt(visualSummary, historyQueue, openTabs),
+      summary: visualSummary,
+      tabUrl,
+      pageTitle: visualSummary.title,
+      pageUrl: tabUrl,
+      preview: "Reading this page visually",
+      pdfMode: true // reuse the screenshot-per-turn chat path
+    };
+  }
 
   // If page content looks like an overlay or is too sparse, use screenshot + vision.
   if (summary.overlayDetected || summary.text.trim().length < 100) {
@@ -3984,6 +4599,14 @@ async function runAgentLoop(goal, tabId) {
   agentState._lastObs = null;      // {url,title,count} from the previous step (for the change diff)
   agentState._pageDelta = "";      // human-readable "what changed" line for the prompt
   agentState._doneVerified = false; // weak done claims get ONE vision double-check per run
+  agentState._lastReading = null;   // { url, text } from the read_page action
+  agentState._lastDownloadPath = ""; // most recent completed download (for upload_file)
+  agentState._notes = [];           // run-scoped notepad — facts saved with the "note" action
+  agentState._domVisionOff = false; // model rejected images on a DOM call — stay text-only
+  agentState._somFailStreak = 0;    // consecutive SoM-tier failures on the same page (sticky raw)
+  agentState._somFailUrl = "";      // URL those SoM failures happened on
+  agentState._exhaustedStreak = 0;  // consecutive fully-exhausted steps (transient-failure retry)
+  agentState._visionShotCache = null; // clean screenshot from a failed SoM attempt, reusable by the raw tier
   const startTime = Date.now();
 
   // Load chat context so agent can resolve references like "it", "that product"
@@ -4049,8 +4672,9 @@ async function runAgentLoop(goal, tabId) {
       }
 
       if (act.action === "switch_tab") {
-        const target = parseInt(act.tabId, 10);
-        if (isNaN(target)) return { success: false, error: "switch_tab needs a numeric tabId from the OPEN TABS list." };
+        const target = await resolveTabTarget(act);
+        if (target == null) return { success: false, error: "switch_tab: couldn't match that to any open tab. Use the exact tabId from the OPEN TABS list (or give the tab's URL/title in description)." };
+        if (target === tabId) return { success: false, error: "Already on that tab — no switch needed. Continue working here." };
         try {
           const tab = await chrome.tabs.get(target);
           if (isBlockedUrl(tab.url || "") && !(await isPdfTab(target, tab.url || ""))) {
@@ -4064,8 +4688,13 @@ async function runAgentLoop(goal, tabId) {
       }
 
       if (act.action === "close_tab") {
-        let target = act.tabId != null ? parseInt(act.tabId, 10) : tabId;
-        if (isNaN(target)) target = tabId;
+        // No target given = close the tab we're on; otherwise resolve fuzzily
+        // (falling back to the current tab, matching the old behavior).
+        let target = tabId;
+        if (act.tabId != null || act.url) {
+          const resolved = await resolveTabTarget(act);
+          if (resolved != null) target = resolved;
+        }
         try {
           const all = await chrome.tabs.query({});
           if (all.length <= 1) return { success: false, error: "Won't close the last remaining tab." };
@@ -4154,8 +4783,17 @@ async function runAgentLoop(goal, tabId) {
         agentState.history.push(buildDOMHistoryEntry(tr.action, tr.result, tr.pageState));
       }
       // Sticky-vision bookkeeping: consecutive vision successes let later steps
-      // skip the DOM tier on pages where DOM keeps failing.
-      agentState._visionStreak = tr._isVision ? (agentState._visionStreak || 0) + 1 : 0;
+      // skip the DOM tier on pages where DOM keeps failing. Only count vision
+      // steps that visibly DID something (hit a real element, changed state) —
+      // a blind click that "succeeded" into nothing is not proof DOM is dead.
+      if (tr._isVision) {
+        const visHadOutcome = (tr.result && (tr.result.effectObserved || tr.result.urlChanged)) ||
+          (tr.historyEntry && (tr.historyEntry.stateAfter || tr.historyEntry.urlChanged || tr.historyEntry.clickedTag));
+        if (visHadOutcome) agentState._visionStreak = (agentState._visionStreak || 0) + 1;
+      } else {
+        agentState._visionStreak = 0;
+      }
+      agentState._exhaustedStreak = 0; // a tier delivered — clear the transient-failure counter
       // Site-signature memory: remember what worked here for future runs
       recordSiteSignature(tr.action, tr.result, (tr.pageState && tr.pageState.url) || (tr.historyEntry && tr.historyEntry.pageUrl) || "");
       // Terminal: done
@@ -4269,6 +4907,8 @@ async function runAgentLoop(goal, tabId) {
       if (tabResult.error) entry.error = tabResult.error;
       agentState.history.push(entry);
       agentState._visionStreak = 0; // new tab context — DOM tier gets a fresh chance
+      agentState._exhaustedStreak = 0;
+      agentState._visionShotCache = null; // tab context changed — cached shot is stale
       await sleep(600);
     }
 
@@ -4286,6 +4926,7 @@ async function runAgentLoop(goal, tabId) {
       let tierResult = null;
       let failReason = "";
       let shouldBreak = false;
+      agentState._visionShotCache = null; // shot reuse is strictly within one step (SoM → raw)
 
       // ── Page-mode checks: PDFs are vision-only; pages where the last 2+ steps
       // needed vision skip the DOM tier (sticky vision, re-probed every 4th step). ──
@@ -4295,14 +4936,16 @@ async function runAgentLoop(goal, tabId) {
       let skipDom = false;
       if (pdfMode) {
         failReason = "PDF document — no scriptable DOM, vision-only mode.";
-      } else if (vm && (agentState._visionStreak || 0) >= 2) {
+      } else if (vm && (agentState._visionStreak || 0) >= 3) {
+        // DOM is the precise tier — vision only takes over after 3 consecutive
+        // vision-resolved steps, and DOM is re-probed every other step.
         const prevUrl = prev && prev.pageUrl;
         if (prevUrl && prevUrl !== curUrl) {
           agentState._visionStreak = 0; // new page — give the DOM tier a fresh chance
-        } else if (agentState.step % 4 !== 0) {
+        } else if (agentState.step % 2 !== 0) {
           skipDom = true;
           failReason = "Sticky vision: last " + agentState._visionStreak + " steps needed vision on this page.";
-          broadcastLog({ kind: "system", label: "Sticky Vision", data: { streak: agentState._visionStreak, note: "Skipping the DOM tier — re-probes every 4th step." } });
+          broadcastLog({ kind: "system", label: "Sticky Vision", data: { streak: agentState._visionStreak, note: "Skipping the DOM tier — re-probes every other step." } });
         }
       }
 
@@ -4357,12 +5000,40 @@ async function runAgentLoop(goal, tabId) {
       }
 
       if (pageState && pageState.elements.length > 0) {
+        // ── Multimodal DOM step ──
+        // When the configured agent model can see (it IS the vision model),
+        // attach the speculative screenshot to the DOM call: the model picks
+        // precise element ids while LOOKING at the page. Escalations mostly
+        // stop happening because the first call already has both modalities.
+        let domShot = null;
+        if (vm && vm === (agentState.model || "").trim() && !agentState._domVisionOff && specShot) {
+          try {
+            const rawShot = await specShot;
+            if (rawShot) {
+              domShot = await downscaleScreenshot(rawShot,
+                pageState.viewportWidth || 1280, pageState.viewportHeight || 800);
+            }
+          } catch { domShot = null; }
+        }
+
         // DOM LLM call
         broadcastStatus({ status: "thinking", message: "Step " + agentState.step + ": LLM deciding…" });
         let action;
         try {
-          const msgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
-          action = await callLLM(msgs, agentState.model, "DOM", null);
+          const msgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, !!domShot);
+          try {
+            action = await callLLM(msgs, agentState.model, "DOM", domShot);
+          } catch (err) {
+            // Model rejected the image — drop multimodal for the rest of the
+            // run and retry this step text-only instead of failing it.
+            if (domShot && isImageRejectionError(err.message)) {
+              agentState._domVisionOff = true;
+              domShot = null;
+              broadcastLog({ kind: "system", label: "DOM Vision Off", data: { note: "The model rejected image input on the DOM call — continuing text-only." } });
+              const textMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, false);
+              action = await callLLM(textMsgs, agentState.model, "DOM", null);
+            } else { throw err; }
+          }
           if (action && action._thinking) {
             agentState.lastThinking = action._thinking;
           }
@@ -4374,9 +5045,9 @@ async function runAgentLoop(goal, tabId) {
         if (action && action._parseFailed && !failReason) {
           broadcastLog({ kind: "system", label: "DOM Retry (Parse Failure)", data: { raw: action._rawContent } });
           try {
-            const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
+            const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, !!domShot);
             retryMsgs[retryMsgs.length - 1].content += "\n\n⚠️ YOUR LAST RESPONSE WAS NOT VALID JSON. You must respond with a strict JSON object only — no markdown, no prose, no code fences. Try again.";
-            const retryAction = await callLLM(retryMsgs, agentState.model, "DOM-Retry", null);
+            const retryAction = await callLLM(retryMsgs, agentState.model, "DOM-Retry", domShot);
             if (retryAction && !retryAction._parseFailed) {
               if (retryAction._thinking) agentState.lastThinking = retryAction._thinking;
               action = retryAction;
@@ -4388,6 +5059,18 @@ async function runAgentLoop(goal, tabId) {
           }
         } else if (action && action._parseFailed) {
           if (!failReason) failReason = "DOM LLM returned unparseable response";
+        }
+
+        // ── "look": the model explicitly asked to SEE the page. Confusion as a
+        // first-class signal — fall through to the vision tier with its reason,
+        // no escalation detector needed. ──
+        if (action && !action._parseFailed && !failReason && action.action === "look") {
+          failReason = "Model requested a visual check" + (action.reason ? ": " + action.reason : "");
+          broadcastLog({ kind: "system", label: "Look Requested", data: { reason: action.reason || "" } });
+          agentState.history.push({
+            step: agentState.step, action: "look", result: "success", mode: "dom",
+            pageUrl: pageState.url, description: action.reason || ""
+          });
         }
 
         if (action && !action._parseFailed && !failReason) {
@@ -4404,9 +5087,9 @@ async function runAgentLoop(goal, tabId) {
                 : "\n\n⚠️ YOUR LAST RESPONSE REPEATED AN ACTION ALREADY IN YOUR HISTORY: " + preCheck.reason.split(").")[0] + "). You MUST choose a DIFFERENT element or a DIFFERENT approach. Do NOT repeat the same action on the same target.";
               broadcastLog({ kind: "system", label: retryLabel, data: { id: action.id, reason: preCheck.reason } });
               try {
-                const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking);
+                const retryMsgs = buildDOMPrompt(goal, pageState, agentState.history, agentState.chatContext, agentState.lastThinking, !!domShot);
                 retryMsgs[retryMsgs.length - 1].content += retryFeedback;
-                const retryAction = await callLLM(retryMsgs, agentState.model, "DOM-Retry", null);
+                const retryAction = await callLLM(retryMsgs, agentState.model, "DOM-Retry", domShot);
                 if (retryAction && !retryAction._parseFailed) {
                   if (retryAction._thinking) agentState.lastThinking = retryAction._thinking;
                   const retryPreCheck = checkEscalation(retryAction, null, prev, pageState);
@@ -4444,6 +5127,7 @@ async function runAgentLoop(goal, tabId) {
               if (action.tabId != null) tabEntry.tabTarget = action.tabId;
               agentState.history.push(tabEntry);
               agentState._visionStreak = 0; // new tab context — DOM tier gets a fresh chance
+              agentState._exhaustedStreak = 0;
               await sleep(600);
               continue; // success or not, next step re-captures the (possibly new) working tab
             }
@@ -4523,22 +5207,38 @@ async function runAgentLoop(goal, tabId) {
 
       /* ═══════════════════════════════════════════
        * TIER 2: Vision + adaptive Set-of-Marks
-       * (annotates EVERY in-viewport element up to 160 in one pass — replaces
-       *  the old 80→160 double climb; skipped for PDFs where raw vision rules)
+       * (annotates the 60 most goal-relevant in-viewport elements; unnumbered
+       *  targets fall back to grid-referenced raw coordinates in the SAME
+       *  call; skipped for PDFs where raw vision rules)
        * ═══════════════════════════════════════════ */
-      if (vm && !pdfMode) {
+      // Sticky raw: when the SoM tier has failed 2+ times in a row on this page
+      // (markers not resolving, loop guard tripping), skip straight to raw
+      // coordinates instead of re-burning a SoM call every step. Like sticky
+      // vision one level down; SoM gets re-probed every 4th step.
+      const skipSom = (agentState._somFailStreak || 0) >= 2 &&
+        agentState._somFailUrl === curUrl && (agentState.step % 4 !== 0);
+      if (vm && !pdfMode && !skipSom) {
         broadcastLog({ kind: "system", label: "Escalation → Vision (adaptive SoM)", data: { reason: failReason } });
         // Reuse the speculative screenshot only if nothing has acted on the page since
-        const vSom = await _attemptVisionOnce(tabId, goal, failReason, vm, 160, actedThisStep ? null : specShot);
+        const vSom = await _attemptVisionOnce(tabId, goal, failReason, vm, 60, actedThisStep ? null : specShot);
         if (vSom && vSom._tabAction) { await handleVisionTabAction(vSom, curUrl); continue; }
         if (handleVisionDone(vSom)) { shouldBreak = true; }
         else if (vSom && !stepFailed(vSom.action, vSom.result)) {
           tierResult = vSom;
           tierResult._isVision = true;
+          agentState._somFailStreak = 0;
         } else {
-          failReason = (vSom && vSom.action && vSom.action.reason) || "Vision (SoM) failed";
+          failReason = (vSom && ((vSom.result && vSom.result.error) || (vSom.action && vSom.action.reason))) || "Vision (SoM) failed";
           tierResult = null;
+          if (curUrl && curUrl === agentState._somFailUrl) {
+            agentState._somFailStreak = (agentState._somFailStreak || 0) + 1;
+          } else {
+            agentState._somFailUrl = curUrl;
+            agentState._somFailStreak = 1;
+          }
         }
+      } else if (vm && !pdfMode && skipSom) {
+        broadcastLog({ kind: "system", label: "Sticky Raw", data: { streak: agentState._somFailStreak, note: "Numbered-marker vision kept failing here — going straight to pixel coordinates. Re-probes every 4th step." } });
       }
 
       if (tierResult && tierResult._isVision) {
@@ -4552,16 +5252,23 @@ async function runAgentLoop(goal, tabId) {
        * TIER 4: Raw screenshot + x/y coordinates (no SoM)
        * ═══════════════════════════════════════════ */
       if (vm) {
-        if (!pdfMode) await sleep(1000);
+        // If the SoM attempt failed WITHOUT dispatching anything, the page is
+        // unchanged — reuse its clean screenshot (fresh, same URL) instead of
+        // re-capturing. Falls back to the speculative shot when SoM was skipped.
+        const shotCache = agentState._visionShotCache;
+        const cachedShot = (shotCache && shotCache.shot && shotCache.url === curUrl &&
+          (Date.now() - shotCache.t) < 15000) ? Promise.resolve(shotCache.shot) : null;
+        const rawPre = cachedShot || (actedThisStep ? null : specShot);
+        if (!pdfMode && !cachedShot) await sleep(1000);
         broadcastLog({ kind: "system", label: "Escalation → Raw Coordinates", data: { reason: failReason } });
-        const vRaw = await _attemptVisionOnce(tabId, goal, failReason, vm, 0);
+        const vRaw = await _attemptVisionOnce(tabId, goal, failReason, vm, 0, rawPre);
         if (vRaw && vRaw._tabAction) { await handleVisionTabAction(vRaw, curUrl); continue; }
         if (handleVisionDone(vRaw)) { shouldBreak = true; }
         else if (vRaw && !stepFailed(vRaw.action, vRaw.result)) {
           tierResult = vRaw;
           tierResult._isVision = true;
         } else {
-          failReason = (vRaw && vRaw.action && vRaw.action.reason) || "Raw coordinate vision failed";
+          failReason = (vRaw && ((vRaw.result && vRaw.result.error) || (vRaw.action && vRaw.action.reason))) || "Raw coordinate vision failed";
           tierResult = null;
         }
       }
@@ -4574,8 +5281,17 @@ async function runAgentLoop(goal, tabId) {
       if (shouldBreak) break;
 
       /* ═══════════════════════════════════════════
-       * ALL TIERS FAILED → STOP
+       * ALL TIERS FAILED → RETRY ONCE, THEN STOP
        * ═══════════════════════════════════════════ */
+      // A single fully-exhausted step is often transient (page mid-load, overlay
+      // animating, LLM hiccup). Give the page a beat and try one more full pass
+      // before killing the run — but only stop-for-good on the second in a row.
+      agentState._exhaustedStreak = (agentState._exhaustedStreak || 0) + 1;
+      if (agentState._exhaustedStreak < 2 && agentState.step < agentState.maxSteps) {
+        broadcastLog({ kind: "system", label: "Notice", data: { text: "Nothing worked this step — giving the page a moment, then trying once more." } });
+        await sleep(2500);
+        continue;
+      }
       let exhaustedMsg = "All tiers exhausted at step " + agentState.step + ". " + failReason;
       if (agentState._visionUnsupported) {
         exhaustedMsg += " Note: your model doesn't accept screenshots — set a vision-capable model in Settings to unlock the vision fallback.";
@@ -4717,7 +5433,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case "CHAT_SEND": {
       const text = msg.text;
       const tabId = msg.tabId;
-      const mode = msg.mode === "pro" ? "pro" : "quick";
       if (!text) { sendResponse({ success: false, error: "Empty message." }); return true; }
 
       (async () => {
@@ -4736,8 +5451,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
 
           let screenshotBase64 = null;
-          // Pro mode attaches a screenshot by choice; PDF mode needs one (no DOM text).
-          if ((mode === "pro" || chatState.pdfMode) && tabId != null) {
+          // Auto: visual pages (PDF/canvas) always need one; otherwise attach when
+          // the question itself is about something visual.
+          if ((chatState.pdfMode || chatNeedsScreenshot(text)) && tabId != null) {
             try {
               screenshotBase64 = await captureScreenshot(tabId);
             } catch (err) {

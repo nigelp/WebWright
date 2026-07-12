@@ -156,13 +156,9 @@
       position: relative; z-index: 1;
     }
 
-    .logo-text {
-      font-weight: 700; font-size: 14px; letter-spacing: -0.4px;
-      background: linear-gradient(100deg, #F5F5F5 30%, #E8927A 100%);
-      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-    .logo-text span { font-weight: 400; }
+    .logo-mark { transition: transform .25s cubic-bezier(.3,1.4,.5,1); }
+    .logo-group:hover .logo-mark { transform: rotate(-8deg) scale(1.08); }
+    a.hdr-btn { text-decoration: none; }
 
     .header-actions { display: flex; gap: 2px; }
 
@@ -270,93 +266,93 @@
       display: flex; flex-direction: column;
       align-items: center; justify-content: center;
       padding: 40px 20px; text-align: center;
+      position: relative;
+    }
+    /* Drifting aurora depth behind the empty state */
+    .stream-empty::before, .stream-empty::after {
+      content: ''; position: absolute; border-radius: 50%;
+      filter: blur(46px); pointer-events: none; z-index: 0;
+    }
+    /* Static, faint — depth without motion */
+    .stream-empty::before {
+      width: 220px; height: 220px; background: rgba(217,119,87,.09);
+      top: -30px; left: -50px;
+    }
+    .stream-empty::after {
+      width: 190px; height: 190px; background: rgba(184,92,62,.07);
+      bottom: -20px; right: -40px;
+    }
+    .stream-empty > * { position: relative; z-index: 1; }
+    html[data-theme="light"] .stream-empty::before { background: rgba(199,91,60,.10); }
+    html[data-theme="light"] .stream-empty::after  { background: rgba(199,91,60,.07); }
+
+    /* Time-aware greeting above the tagline */
+    .empty-greet {
+      display: flex; align-items: center; gap: 6px;
+      font-family: var(--mono); font-size: 10px;
+      letter-spacing: 1.8px; text-transform: uppercase;
+      color: var(--text-tertiary);
+      margin-bottom: 10px;
+      opacity: 0; animation: fade-up .5s .1s ease forwards;
+    }
+    .empty-greet::before {
+      content: ''; width: 4px; height: 4px; border-radius: 50%;
+      background: var(--accent-light);
+    }
+
+
+    /* Capabilities — one quiet line, zero visual weight */
+    .cap-line {
+      font-family: var(--mono); font-size: 9.5px;
+      letter-spacing: 1.5px; text-transform: uppercase;
+      color: var(--text-muted);
+      margin: -8px 0 26px;
+      opacity: 0; animation: fade-up .5s .34s ease forwards;
+    }
+
+    /* Sheen sweep across suggestion chips on hover */
+    .suggestion-chip { position: relative; overflow: hidden; }
+    .suggestion-chip::after {
+      content: ''; position: absolute; top: 0; left: -80%;
+      width: 55%; height: 100%;
+      background: linear-gradient(100deg, transparent, rgba(255,255,255,.07), transparent);
+      transform: skewX(-18deg); pointer-events: none;
+      transition: left .55s ease;
+    }
+    .suggestion-chip:hover::after { left: 130%; }
+    html[data-theme="light"] .suggestion-chip::after {
+      background: linear-gradient(100deg, transparent, rgba(0,0,0,.05), transparent);
     }
 
     /* ─── Orb: clean glow with subtle pulse ─── */
-    .empty-orb {
-      width: 64px; height: 64px; border-radius: 18px;
-      background: linear-gradient(135deg, rgba(217,119,87,0.18), rgba(232,146,122,0.08));
-      border: 1.5px solid rgba(217,119,87,0.35);
-      box-shadow: 0 8px 26px -12px rgba(0,0,0,0.45);
+    /* Compact brand mark — same treatment as the header logo, just bigger */
+    .empty-mark {
+      width: 42px; height: 42px; border-radius: 12px;
+      background: linear-gradient(135deg, #C2553F 0%, #E8927A 55%, #EBA088 100%);
+      box-shadow: 0 4px 14px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.14);
       display: flex; align-items: center; justify-content: center;
-      margin-bottom: 20px;
-      position: relative;
-      animation: orb-enter 0.6s cubic-bezier(0.16,1,0.3,1) both;
+      margin-bottom: 16px;
+      opacity: 0; animation: fade-up .5s .04s ease forwards;
     }
-    .empty-orb::before {
-      content: ''; position: absolute; inset: -1px; border-radius: inherit;
-      background: linear-gradient(135deg, rgba(217,119,87,0.15), rgba(217,119,87,0.05));
-      opacity: 0;
-      animation: orb-glow 3s 0.5s ease-in-out infinite;
-      z-index: -1;
-    }
-    .empty-orb::after {
-      content: ''; position: absolute; inset: -7px;
-      border-radius: 24px; border: 1px solid rgba(217,119,87,0.18);
-      animation: orb-ring-pulse 3s ease-in-out infinite;
-      pointer-events: none;
-    }
-    @keyframes orb-ring-pulse {
-      0%, 100% { opacity: 0.3; transform: scale(1); }
-      50%       { opacity: 1;   transform: scale(1.05); }
-    }
-    .empty-orb svg {
-      width: 28px; height: 28px; fill: none; stroke: var(--accent-light);
-      stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
-      position: relative; z-index: 1;
-      filter: none;
-    }
-    @keyframes orb-enter {
-      0% { opacity: 0; transform: scale(0.7); }
-      100% { opacity: 1; transform: scale(1); }
-    }
-    @keyframes orb-glow {
-      0%, 100% { opacity: 0.3; }
-      50% { opacity: 0.7; }
+    .empty-mark svg {
+      width: 20px; height: 20px; fill: none; stroke: #fff;
+      stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
     }
 
-    /* ─── Tagline: typewriter with glowing cursor ─── */
+    /* Functional headline — solid type, no gradient theatrics */
     .empty-tagline {
-      font-size: 16px; font-weight: 700;
-      background: linear-gradient(135deg, #E8927A 0%, #D97757 40%, #EBA088 100%);
-      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-      background-clip: text;
-      margin-bottom: 6px;
-      min-height: 24px;
-      position: relative;
-      overflow: hidden;
-      white-space: nowrap;
+      font-size: 16.5px; font-weight: 650; letter-spacing: -0.3px;
+      color: var(--text-primary);
+      margin-bottom: 7px;
+      opacity: 0; animation: fade-up .5s .18s ease forwards;
     }
-    .tagline-text {
-      display: inline;
-      border-right: 2px solid var(--accent-light);
-      animation: tagline-blink 0.65s step-end infinite;
-    }
-    .tagline-text.done {
-      border-right-color: transparent;
-      animation: none;
-    }
-    @keyframes tagline-blink {
-      50% { border-right-color: transparent; }
-    }
-    /* Glow sweep across text after typing finishes */
-    .tagline-text.done::after {
-      content: '';
-      position: absolute;
-      top: 0; left: -100%; width: 100%; height: 100%;
-      background: linear-gradient(90deg, transparent 0%, rgba(217,119,87,0.25) 50%, transparent 100%);
-      animation: tagline-glow-sweep 1.2s 0.2s ease-out forwards;
-    }
-    @keyframes tagline-glow-sweep {
-      0% { left: -100%; }
-      100% { left: 100%; }
-    }
+    .tagline-text { display: inline; }
 
     .empty-desc {
       font-size: 12px; color: var(--text-muted); line-height: 1.65;
       margin-bottom: 20px; max-width: 240px;
       opacity: 0;
-      animation: fade-up 0.5s 1.8s ease forwards;
+      animation: fade-up 0.5s 0.3s ease forwards;
     }
     @keyframes fade-up { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:translateY(0)} }
 
@@ -367,7 +363,7 @@
       background: var(--blue-bg); border: 1px solid rgba(96,165,250,0.18);
       max-width: 280px; width: 100%;
       opacity: 0;
-      animation: fade-up 0.5s 1.8s ease forwards;
+      animation: fade-up 0.5s 0.35s ease forwards;
     }
     .no-api-banner-icon svg {
       width: 22px; height: 22px; fill: none; stroke: var(--blue);
@@ -392,6 +388,15 @@
       display: flex; flex-direction: column; gap: 8px;
       width: 100%; max-width: 280px;
     }
+    /* Micro-label above the chips — auto-hides with the container */
+    .suggestions::before {
+      content: 'Try one';
+      font-family: var(--mono); font-size: 9.5px;
+      letter-spacing: 1.5px; text-transform: uppercase;
+      color: var(--text-muted);
+      text-align: left; padding-left: 2px; margin-bottom: -2px;
+      opacity: 0; animation: fade-up .45s .5s ease forwards;
+    }
     .suggestion-chip {
       display: flex; align-items: center; gap: 10px;
       padding: 10px 14px;
@@ -407,9 +412,9 @@
       opacity: 0;
       animation: chip-in 0.45s cubic-bezier(0.16,1,0.3,1) forwards;
     }
-    .suggestion-chip:nth-child(1) { animation-delay: 2.0s; }
-    .suggestion-chip:nth-child(2) { animation-delay: 2.15s; }
-    .suggestion-chip:nth-child(3) { animation-delay: 2.3s; }
+    .suggestion-chip:nth-child(1) { animation-delay: .68s; }
+    .suggestion-chip:nth-child(2) { animation-delay: .78s; }
+    .suggestion-chip:nth-child(3) { animation-delay: .88s; }
     @keyframes chip-in {
       0% { opacity: 0; transform: translateY(10px) scale(0.95); }
       100% { opacity: 1; transform: translateY(0) scale(1); }
@@ -651,114 +656,6 @@
     }
     .input-actions .action-spacer { flex: 1; }
 
-    /* Quick/Pro mode pill */
-    .chat-mode-pill {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 26px;
-      padding: 0 9px 0 10px;
-      background: var(--bg-1);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      color: var(--text-secondary);
-      font-family: var(--sans);
-      font-size: 11.5px; font-weight: 500;
-      letter-spacing: 0.02em;
-      cursor: pointer;
-      user-select: none;
-      transition: all 180ms cubic-bezier(.2,.8,.2,1);
-    }
-    .chat-mode-pill:hover {
-      background: rgba(217,119,87,0.10);
-      border-color: rgba(217,119,87,0.35);
-      color: var(--text-primary);
-    }
-    .chat-mode-pill[data-mode="pro"] {
-      background: linear-gradient(135deg, rgba(217,119,87,0.18), rgba(217,119,87,0.08));
-      border-color: rgba(217,119,87,0.45);
-      color: var(--accent-light);
-    }
-    .chat-mode-pill .pill-icon {
-      font-size: 12px;
-      line-height: 1;
-      display: inline-flex;
-    }
-    .chat-mode-pill .pill-label { line-height: 1; }
-    .chat-mode-pill .pill-chevron {
-      width: 10px; height: 10px;
-      opacity: 0.7;
-      transition: transform 180ms cubic-bezier(.2,.8,.2,1);
-    }
-    .chat-mode-pill.open .pill-chevron { transform: rotate(180deg); }
-    .chat-mode-pill:active { transform: scale(0.97); }
-
-    /* Popover anchored above the pill */
-    .chat-mode-popover {
-      position: absolute;
-      bottom: calc(100% + 8px);
-      left: 8px;
-      min-width: 220px;
-      padding: 6px;
-      background: var(--bg-2);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      box-shadow:
-        0 10px 30px -8px rgba(0,0,0,0.55),
-        0 0 0 1px rgba(255,255,255,0.02) inset;
-      z-index: 50;
-      animation: mode-pop-in 160ms cubic-bezier(.2,.8,.2,1);
-    }
-    .chat-mode-popover.hidden { display: none; }
-    @keyframes mode-pop-in {
-      from { opacity: 0; transform: translateY(4px) scale(0.98); }
-      to   { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    .chat-mode-option {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: background 150ms ease;
-    }
-    .chat-mode-option:hover { background: rgba(217,119,87,0.10); }
-    .chat-mode-option.active {
-      background: rgba(217,119,87,0.16);
-    }
-    .chat-mode-option .opt-icon {
-      width: 22px; height: 22px;
-      display: flex; align-items: center; justify-content: center;
-      background: rgba(217,119,87,0.14);
-      border-radius: 6px;
-      font-size: 12px;
-      flex-shrink: 0;
-      margin-top: 1px;
-    }
-    .chat-mode-option .opt-text { flex: 1; min-width: 0; }
-    .chat-mode-option .opt-title {
-      font-size: 12.5px; font-weight: 600;
-      color: var(--text-primary);
-      line-height: 1.2;
-    }
-    .chat-mode-option .opt-desc {
-      font-size: 11px;
-      color: var(--text-tertiary);
-      line-height: 1.35;
-      margin-top: 2px;
-    }
-    .chat-mode-option .opt-check {
-      width: 14px; height: 14px;
-      flex-shrink: 0;
-      color: var(--accent-light);
-      opacity: 0;
-      margin-top: 3px;
-    }
-    .chat-mode-option.active .opt-check { opacity: 1; }
-
-
     /* Mode buttons (Chat / Agent) */
     .mode-btn {
       width: 30px; height: 30px;
@@ -779,12 +676,6 @@
       cursor: not-allowed;
       transform: none;
     }
-
-    .chat-mode-btn {
-      background: var(--accent);
-      color: #fff;
-    }
-    .chat-mode-btn:hover { background: var(--accent-light); }
 
     .send-btn {
       background: var(--accent);
@@ -1410,7 +1301,7 @@
        Keyboard focus visibility
        ═══════════════════════════════════════════ */
     button:focus-visible, a:focus-visible,
-    .provider-tab:focus-visible, .chat-mode-option:focus-visible,
+    .provider-tab:focus-visible,
     .suggestion-chip:focus-visible, .agent-step-item:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
@@ -1453,10 +1344,6 @@
 
       --shadow-glow: 0 6px 22px -10px rgba(0,0,0,0.15);
     }
-    html[data-theme="light"] .logo-text {
-      background: linear-gradient(100deg, #2A211B 30%, #C75B3C 100%);
-      -webkit-background-clip: text; background-clip: text;
-    }
     html[data-theme="light"] .chat-bubble code { background: rgba(0,0,0,0.06); }
     html[data-theme="light"] .chat-bubble tr:nth-child(even) td { background: rgba(0,0,0,0.025); }
     html[data-theme="light"] .voice-mode-btn { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.08); }
@@ -1498,9 +1385,14 @@
       <div class="logo-mark">
         <svg viewBox="0 0 24 24"><path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7L12 2z"/><circle cx="13.5" cy="11" r="3"/><line x1="15.7" y1="13.2" x2="18" y2="15.5"/></svg>
       </div>
-      <div class="logo-text">WebAgent Labs</div>
     </div>
     <div class="header-actions">
+      <a class="hdr-btn" href="https://profoncode-debug.github.io/WebAgent_Labs/" target="_blank" title="Website">
+        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg></span>
+      </a>
+      <a class="hdr-btn" href="https://github.com/profoncode-debug/WebAgent_Labs" target="_blank" title="GitHub">
+        <span class="icon"><svg viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 00-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span>
+      </a>
       <button class="hdr-btn" id="themeBtn" title="Toggle light/dark theme">
         <span class="icon" id="themeIcon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg></span>
       </button>
@@ -1526,12 +1418,13 @@
     <div class="stream-inner" id="streamInner" role="log" aria-live="polite">
       <!-- Empty State -->
       <div class="stream-empty" id="streamEmpty">
-        <div class="empty-orb">
+        <div class="empty-mark">
           <svg viewBox="0 0 24 24"><path d="M12 2L3 7v5c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7L12 2z"/><circle cx="13.5" cy="11" r="3"/><line x1="15.7" y1="13.2" x2="18" y2="15.5"/></svg>
         </div>
+        <div class="empty-greet" id="emptyGreet">Ready when you are</div>
         <div class="empty-tagline"><span class="tagline-text" id="taglineText"></span></div>
-        <div class="empty-desc">Ask a question or tell me what to do. I'll figure out the rest.</div>
-        <div class="empty-desc" style="margin-top:6px">New to WebAgent Labs? <a href="https://profoncode-debug.github.io/WebWright/" target="_blank" style="color:var(--accent);font-weight:600;text-decoration:none">Visit our website&nbsp;&rarr;</a></div>
+        <div class="empty-desc">Ask about this page, or hand me a task — I'll do the clicking.</div>
+        <div class="cap-line" aria-hidden="true">Agent&nbsp;&nbsp;·&nbsp;&nbsp;Vision&nbsp;&nbsp;·&nbsp;&nbsp;Voice&nbsp;&nbsp;·&nbsp;&nbsp;PDFs</div>
 
         <!-- No API Key Banner (shown when Ollama Cloud key is missing) -->
         <div class="no-api-banner hidden" id="noApiBanner">
@@ -1572,7 +1465,7 @@
         <div class="provider-tab" data-provider="claude"><div class="pt-name">Claude</div><div class="pt-desc">Anthropic · your key</div></div>
         <div class="provider-tab" data-provider="gemini"><div class="pt-name">Gemini</div><div class="pt-desc">Google · free tier</div></div>
         <div class="provider-tab" data-provider="deepseek"><div class="pt-name">DeepSeek</div><div class="pt-desc">Low cost · your key</div></div>
-        <div class="provider-tab" data-provider="grok"><div class="pt-name">Grok</div><div class="pt-desc">xAI · your key</div></div>
+        <div class="provider-tab" data-provider="openrouter"><div class="pt-name">OpenRouter</div><div class="pt-desc">400+ models · one key</div></div>
         <div class="provider-tab" data-provider="custom"><div class="pt-name">Custom</div><div class="pt-desc">Any OpenAI-compatible</div></div>
       </div>
 
@@ -1644,10 +1537,10 @@
         <div class="field"><label class="field-label">Model</label><input class="field-input" data-cfg="deepseek.model" type="text" value="deepseek-chat" spellcheck="false" /><div class="field-hint">deepseek-chat, deepseek-reasoner</div></div>
       </div>
 
-      <div class="provider-config" id="cfg-grok">
-        <div class="field"><label class="field-label">Endpoint</label><input class="field-input" data-cfg="grok.endpoint" type="text" value="https://api.x.ai" spellcheck="false" /></div>
-        <div class="field"><label class="field-label">API Key</label><input class="field-input" data-cfg="grok.apiKey" type="password" placeholder="xai-..." /></div>
-        <div class="field"><label class="field-label">Model</label><input class="field-input" data-cfg="grok.model" type="text" value="grok-3-mini" spellcheck="false" /><div class="field-hint">grok-3, grok-3-mini, grok-2</div></div>
+      <div class="provider-config" id="cfg-openrouter">
+        <div class="field"><label class="field-label">Endpoint</label><input class="field-input" data-cfg="openrouter.endpoint" type="text" value="https://openrouter.ai/api" spellcheck="false" /></div>
+        <div class="field"><label class="field-label">API Key</label><input class="field-input" data-cfg="openrouter.apiKey" type="password" placeholder="sk-or-..." /></div>
+        <div class="field"><label class="field-label">Model</label><input class="field-input" data-cfg="openrouter.model" type="text" value="google/gemini-2.5-flash" spellcheck="false" /><div class="field-hint">Any OpenRouter model id — pick a vision-capable one (google/gemini-2.5-flash, anthropic/claude-sonnet-4.5, openai/gpt-4o-mini…)</div></div>
       </div>
 
       <div class="provider-config" id="cfg-custom">
@@ -1736,26 +1629,6 @@
     <div class="input-container">
       <textarea class="goal-input" id="goalInput" placeholder="Ask anything or tell me what to do..." rows="1" spellcheck="false"></textarea>
       <div class="input-actions" id="inputActions">
-        <button class="chat-mode-pill" id="chatModePill" data-mode="quick" type="button" aria-haspopup="menu" aria-expanded="false" title="Chat mode">
-          <span class="pill-label" id="chatModePillLabel">Quick</span>
-          <svg class="pill-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
-        <div class="chat-mode-popover hidden" id="chatModePopover" role="menu">
-          <div class="chat-mode-option" data-value="quick" role="menuitemradio">
-            <div class="opt-text">
-              <div class="opt-title">Quick</div>
-              <div class="opt-desc">Text only, fastest responses.</div>
-            </div>
-            <svg class="opt-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          </div>
-          <div class="chat-mode-option" data-value="pro" role="menuitemradio">
-            <div class="opt-text">
-              <div class="opt-title">Pro</div>
-              <div class="opt-desc">Attach a screenshot for better understanding.</div>
-            </div>
-            <svg class="opt-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          </div>
-        </div>
         <div class="action-spacer"></div>
         <button class="mode-btn voice-mode-btn" id="voiceBtn" title="Voice mode (hands-free)" type="button" aria-pressed="false">
           <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>

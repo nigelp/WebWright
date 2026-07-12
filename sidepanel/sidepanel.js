@@ -38,11 +38,6 @@
   var noApiBanner    = document.getElementById("noApiBanner");
   var noApiSettingsBtn = document.getElementById("noApiSettingsBtn");
 
-  var chatModePill     = document.getElementById("chatModePill");
-  var chatModePopover  = document.getElementById("chatModePopover");
-  var chatModePillIcon = document.getElementById("chatModePillIcon");
-  var chatModePillLabel = document.getElementById("chatModePillLabel");
-
   var voiceBtn         = document.getElementById("voiceBtn");
   var voiceOverlay     = document.getElementById("voiceOverlay");
   var voiceStateLabel  = document.getElementById("voiceStateLabel");
@@ -121,13 +116,6 @@
     toastTimer = setTimeout(function() { toastEl.classList.remove("show"); }, 1800);
   }
 
-  var chatMode = (function() {
-    try {
-      var stored = localStorage.getItem("webwright.chatMode");
-      return stored === "pro" ? "pro" : "quick";
-    } catch (e) { return "quick"; }
-  })();
-
   var isRunning = false;
   var currentMode = null; // "chat" | "agent" | null
   var autoScroll = true;
@@ -138,64 +126,54 @@
   var agentLogBubble = null; // The current agent log message bubble (for appending steps)
   var agentLogSteps  = null; // The steps container inside the agent log bubble
 
-  var PROVIDERS = ["ollama_cloud", "ollama_local", "chatgpt", "claude", "gemini", "deepseek", "grok", "custom"];
+  var PROVIDERS = ["ollama_cloud", "ollama_local", "chatgpt", "claude", "gemini", "deepseek", "openrouter", "custom"];
 
-  /* ── Rotating Placeholders ── */
+  /* ── Rotating Placeholders — example commands + genuinely useful tips ── */
   var placeholders = [
-    "LLM timing out? Increase timeout",
-    "Vision escalates automatically ",
-    "Set a Vision model if not done yet.",
-    "Long tasks? Use Kimi k 2.6 ",
-    "Speed up tasks — lower Step Delay ",
-    "More steps? Raise Max Steps in Settings",
-    "Agent looping? Try a smarter model",
-    "Payments & passwords need your input",
-    "Ctrl+Enter to run agent mode",
-    "Enter = chat  •  Ctrl+Enter = automate",
-    "Claude Sonnet 4.6 best for paid",
-    "Agent hallucinating? Try better models."
+    "Try: summarize this page",
+    "Try: find me flights to Goa",
+    "Try: add the best one to my cart",
+    "Try: reply to this email politely",
+    "Open a PDF? I read it visually",
+    "I can open, switch & close tabs",
+    "Long reply? I'll paste it in one go",
+    "I can drag sliders & download files",
+    "Tap the mic to go hands-free",
+    "Enter = smart route · Ctrl+Enter = force Agent",
+    "I stop at payments & passwords. Always.",
+    "Tricky page? I switch to vision by myself"
   ];
 
-  /* ── Suggestion Pool (simple agent tasks) ── */
+  /* ── Suggestion Pool — outcome-driven tasks that show what the agent can DO ── */
   var SUGGESTION_POOL = [
-    // Open famous sites
-    { text: "Open Instagram", desc: "Opens Instagram feed", icon: "nav" },
-    { text: "Open YouTube", desc: "Opens YouTube homepage", icon: "nav" },
-    { text: "Open Twitter", desc: "Opens Twitter/X feed", icon: "nav" },
-    { text: "Open Reddit", desc: "Opens Reddit front page", icon: "nav" },
-    { text: "Open LinkedIn", desc: "Opens LinkedIn feed", icon: "nav" },
-    { text: "Open Facebook", desc: "Opens Facebook", icon: "nav" },
-    { text: "Open WhatsApp Web", desc: "Opens WhatsApp Web", icon: "nav" },
-    { text: "Open GitHub", desc: "Opens GitHub dashboard", icon: "nav" },
-    { text: "Open Netflix", desc: "Opens Netflix homepage", icon: "nav" },
-    { text: "Open Spotify", desc: "Opens Spotify web player", icon: "nav" },
-    { text: "Open Pinterest", desc: "Opens Pinterest for inspiration", icon: "nav" },
-    { text: "Open ChatGPT", desc: "Opens ChatGPT in a new tab", icon: "nav" },
-    // Productivity
-    { text: "Check my Gmail inbox", desc: "Opens Gmail and shows unread emails", icon: "mail" },
-    { text: "Check my Outlook mail", desc: "Opens Outlook inbox", icon: "mail" },
-    { text: "Open Google Calendar", desc: "Opens your Google Calendar", icon: "calendar" },
-    { text: "Open Google Drive", desc: "Opens your Google Drive files", icon: "file" },
-    { text: "Open Notion", desc: "Opens your Notion workspace", icon: "nav" },
-    { text: "Create a new Google Doc", desc: "Opens a blank Google Doc", icon: "file" },
-    // Shopping
-    { text: "Open Amazon", desc: "Opens Amazon homepage", icon: "shop" },
-    { text: "Open Flipkart", desc: "Opens Flipkart homepage", icon: "shop" },
-    { text: "Open Myntra", desc: "Opens Myntra for shopping", icon: "shop" },
-    { text: "Order food from Swiggy", desc: "Opens Swiggy ", icon: "shop" },
-    { text: "Open Zomato", desc: "Opens Zomato for ", icon: "shop" },
-    // Quick searches
-    { text: "Search Amazon for headphones", desc: "Finds headphones on Amazon", icon: "search" },
-    { text: "Search YouTube for tutorials", desc: "Searches YouTube for tutorial videos", icon: "search" },
-    { text: "Search for flights to Mumbai", desc: "Finds flights on Google Flights", icon: "search" },
-    { text: "Find hotels in Goa", desc: "Searches for hotel deals in Goa", icon: "search" },
-    { text: "Find recipe for biryani", desc: "Searches for biryani recipe", icon: "search" },
-    { text: "Search Google for latest tech news", desc: "Searches for technology news", icon: "search" },
+    // Shopping smarts
+    { text: "Find the best earbuds under ₹2,000 and add to cart", desc: "Compares ratings, picks the winner", icon: "shop" },
+    { text: "Compare this product's price on Flipkart, then close the tab", desc: "Side-tab check — your tabs stay tidy", icon: "shop" },
+    { text: "Track my latest Amazon order", desc: "Opens orders and reads the status", icon: "shop" },
+    { text: "Find coupon codes for this site", desc: "Hunts for working discounts", icon: "shop" },
+    // Media
+    { text: "Play a lofi playlist on YouTube", desc: "Searches and presses play", icon: "nav" },
+    { text: "Like this video and subscribe", desc: "Two clicks, done", icon: "nav" },
+    { text: "Play the top-rated 10-min workout video", desc: "Finds it and starts it", icon: "nav" },
+    // Mail & productivity
+    { text: "Check my unread emails and summarize them", desc: "Inbox triage in one line each", icon: "mail" },
+    { text: "Reply politely to the latest email", desc: "Drafts it in your tone", icon: "mail" },
+    { text: "Add a meeting tomorrow at 4pm to my calendar", desc: "Fills the event for you", icon: "calendar" },
+    // Research & reading
+    { text: "Summarize this page", desc: "Key points in seconds", icon: "doc", mode: "chat" },
+    { text: "Give me 3 takeaways from this article", desc: "Reads it so you don't have to", icon: "doc", mode: "chat" },
+    { text: "Explain this page like I'm five", desc: "Simple words, no jargon", icon: "doc", mode: "chat" },
+    { text: "Find the refund policy on this site", desc: "Reads the page text for you", icon: "search" },
+    { text: "Scroll to the reviews and summarize them", desc: "The verdict, minus the scrolling", icon: "doc" },
+    // Travel & local
+    { text: "Find flights to Goa next weekend", desc: "Searches and compares fares", icon: "search" },
+    { text: "Find a highly-rated pizza place nearby", desc: "Best options, ready to order", icon: "search" },
+    { text: "Book a table for two tonight", desc: "Stops before payment — always", icon: "calendar" },
     // Utilities
-    { text: "Check today's weather", desc: "Opens weather site and reports conditions", icon: "weather" },
-    { text: "Convert 100 USD to INR", desc: "Checks currency conversion rate", icon: "search" },
-    { text: "Show cricket live scores", desc: "Opens live cricket scores", icon: "search" },
-    { text: "Check stock market today", desc: "Opens stock market summary", icon: "search" },
+    { text: "What's the weather this weekend?", desc: "Looks it up and reports back", icon: "weather" },
+    { text: "Compare iPhone 16 vs Pixel 9 prices", desc: "Two tabs, one answer", icon: "search" },
+    { text: "Download this page as a file", desc: "Saves it via the browser", icon: "file" },
+    { text: "Check live cricket scores", desc: "Straight to the scoreboard", icon: "search" },
   ];
 
   var CHIP_ICONS = {
@@ -244,7 +222,7 @@
         btn.className = "suggestion-chip";
         btn.setAttribute("data-text", item.text);
         if (item.mode) btn.setAttribute("data-mode", item.mode);
-        btn.style.animationDelay = (2.0 + idx * 0.15) + "s";
+        btn.style.animationDelay = (0.68 + idx * 0.1) + "s";
         btn.innerHTML =
           '<div class="chip-icon">' + (CHIP_ICONS[item.icon] || CHIP_ICONS.search) + '</div>' +
           '<div class="chip-text">' +
@@ -636,6 +614,9 @@
     retry:      '<svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>',
     info:       '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
     spark:      '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    read:       '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    down:       '<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    up:         '<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
     learn:      '<svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>'
   };
 
@@ -674,23 +655,36 @@
                  sub: (res.stateAfter && res.stateAfter.url) ? hostOf(res.stateAfter.url) : "", icon: "tab_switch" };
       case "close_tab":
         return { text: "Closed a tab", sub: "", icon: "tab_close" };
+      case "double_click":
+        return { text: "Double-clicked " + truncate(act.description || "an element", 50),
+                 sub: res.clickedText ? "hit “" + truncate(res.clickedText, 50) + "”" : "", icon: "click" };
+      case "right_click":
+        return { text: "Opened the context menu", sub: truncate(act.description || "", 50), icon: "click" };
+      case "paste":
+        return { text: "Pasted text", sub: act.description ? "into " + truncate(act.description, 45) : "“" + truncate(act.value || "", 45) + "…”", icon: "type" };
+      case "copy":
+        return { text: "Copied text from the page",
+                 sub: (res.stateAfter && res.stateAfter.copied) ? "“" + truncate(res.stateAfter.copied, 50) + "”" : "", icon: "select" };
+      case "drag":
+        return { text: "Dragged " + truncate(act.description || "an element", 50), sub: "", icon: "hover" };
+      case "read_page":
+        return { text: "Read the page's text",
+                 sub: act.reason ? "looking for " + truncate(act.reason, 45) : "", icon: "read" };
+      case "note":
+        return { text: "Noted something important",
+                 sub: act.value ? "“" + truncate(act.value, 60) + "”" : "", icon: "read" };
+      case "look":
+        return { text: "Wants a closer look at the page",
+                 sub: act.reason ? truncate(act.reason, 60) : "", icon: "vision" };
+      case "download":
+        return { text: "Downloaded a file",
+                 sub: (res.stateAfter && res.stateAfter.downloaded) ? truncate(res.stateAfter.downloaded, 50) : "", icon: "down" };
+      case "upload_file":
+        return { text: "Attached a file",
+                 sub: (res.stateAfter && res.stateAfter.attachedFile) ? truncate(res.stateAfter.attachedFile, 50) : "", icon: "up" };
       default:
         return { text: act.action || "Working…", sub: "", icon: "spark" };
     }
-  }
-
-  /** Technical escalation reason → short human phrase for the step's sub-line */
-  function shortEscalationReason(r) {
-    if (!r) return "";
-    if (/unparseable|parse/i.test(r)) return "the model's reply wasn't usable";
-    if (/0 interactive elements|Capture failed|Cannot inject/i.test(r)) return "the page couldn't be read";
-    if (/repeated|cycle|stuck|oscillat|no observable|unchanged/i.test(r)) return "it was going in circles";
-    if (/gave up/i.test(r)) return "the model was unsure";
-    if (/Sticky vision/i.test(r)) return "this page works better visually";
-    if (/PDF/i.test(r)) return "PDFs need the visual mode";
-    if (/Vision \(SoM\)|Vision \d+ failed/i.test(r)) return "the marked-up view didn't resolve it";
-    if (/failed/i.test(r)) return "the last action failed";
-    return truncate(r, 80);
   }
 
   /** Log entry → { text, sub, tone, icon } or null (hidden internal noise) */
@@ -714,14 +708,14 @@
     if (kind === "system") {
       if (!label) return null;
       // Raw-coordinate tier gets its own wording so it doesn't read as a
-      // duplicate of the Set-of-Marks escalation shown just before it
+      // duplicate of the Set-of-Marks escalation shown just before it.
+      // The WHY stays out of the step line — it lives in the expandable
+      // detail panel ("Why switching") for users who click in.
       if (label.indexOf("Raw Coordinates") >= 0) {
-        var whyR = shortEscalationReason(data.reason);
-        return { text: "Looking again — pixel-precision mode", sub: whyR ? "because " + whyR : "", tone: "vision", icon: "vision" };
+        return { text: "Looking again — pixel-precision mode", sub: "", tone: "vision", icon: "vision" };
       }
       if (label.indexOf("Escalat") >= 0) {
-        var why = shortEscalationReason(data.reason);
-        return { text: "Taking a closer look at the screen", sub: why ? "because " + why : "", tone: "vision", icon: "vision" };
+        return { text: "Taking a closer look at the screen", sub: "", tone: "vision", icon: "vision" };
       }
       if (label.indexOf("Aborted") >= 0) return { text: "Task stopped", sub: "", tone: "info", icon: "info" };
       if (label.indexOf("Notice") >= 0) return { text: data.text || label, sub: "", tone: "info", icon: "info" };
@@ -1097,7 +1091,6 @@
   async function chatSend(text, alreadyEchoed) {
     if (!text) return null;
 
-    var isPro = chatMode === "pro";
     if (!alreadyEchoed) {
       markIntent(addChatMessage("user", text), "chat");
       goalInput.value = "";
@@ -1108,8 +1101,7 @@
     var tab = tabs[0];
     var tabId = (tab && tab.id) ? tab.id : null;
 
-    if (isPro) setStatus("thinking", "Capturing screen...");
-    else       setStatus("thinking", "Thinking...");
+    setStatus("thinking", "Thinking...");
     chatTyping.classList.add("visible");
 
     // Stream the reply token-by-token over a Port (same engine as the in-page card).
@@ -1140,7 +1132,6 @@
       port.onMessage.addListener(function (m) {
         if (!m) return;
         if (m.type === "CHAT_DELTA") {
-          if (isPro) setStatus("thinking", "Thinking...");
           if (!sa) { chatTyping.classList.remove("visible"); sa = createStreamingAssistant(text); }
           acc += (m.delta || "");
           sa.append(acc);
@@ -1180,7 +1171,7 @@
       });
 
       try {
-        port.postMessage({ type: "CHAT_STREAM", text: text, tabId: tabId, mode: chatMode });
+        port.postMessage({ type: "CHAT_STREAM", text: text, tabId: tabId });
       } catch (e) {
         settle(null);
       }
@@ -2031,35 +2022,25 @@
     renderRandomChips();
     updateEmptyState(loadedProviders);
 
+    // Time-aware greeting above the tagline
+    var greetEl = document.getElementById("emptyGreet");
+    if (greetEl) {
+      var gh = new Date().getHours();
+      greetEl.textContent =
+        gh < 5  ? "Working late?" :
+        gh < 12 ? "Good morning" :
+        gh < 17 ? "Good afternoon" :
+        gh < 22 ? "Good evening" : "Night owl mode";
+    }
+
     // Tagline typewriter animation
     typeTagline();
   }
 
   function typeTagline() {
+    // Functional headline, calm entrance — no typewriter theatrics.
     var el = document.getElementById("taglineText");
-    if (!el) return;
-    var line1 = "Stop browsing.";
-    var line2 = " Start delegating.";
-    var full = line1 + line2;
-    var i = 0;
-    var speed = 55; // ms per character
-    var pauseAfterLine1 = 400; // pause between the two sentences
-
-    function tick() {
-      if (i < full.length) {
-        el.textContent = full.slice(0, i + 1);
-        i++;
-        // Pause after the period in "Stop browsing."
-        var delay = (i === line1.length) ? pauseAfterLine1 : speed;
-        setTimeout(tick, delay);
-      } else {
-        // Typing done — trigger glow sweep
-        el.classList.add("done");
-      }
-    }
-
-    // Small delay before typing starts so orb animation lands first
-    setTimeout(tick, 700);
+    if (el) { el.textContent = "What should I get done?"; el.classList.add("done"); }
   }
 
   /* ═══════════════════════════════════════════
@@ -2195,107 +2176,6 @@
   goalInput.addEventListener("focus", stopPlaceholderRotation);
   goalInput.addEventListener("blur", function() {
     if (!isRunning) startPlaceholderRotation();
-  });
-
-  /* ── Chat mode pill (Quick / Pro) ── */
-  function renderChatMode() {
-    if (!chatModePill) return;
-    chatModePill.setAttribute("data-mode", chatMode);
-    if (chatModePillLabel) chatModePillLabel.textContent = chatMode === "pro" ? "Pro" : "Quick";
-    if (chatModePopover) {
-      var opts = chatModePopover.querySelectorAll(".chat-mode-option");
-      for (var i = 0; i < opts.length; i++) {
-        opts[i].classList.toggle("active", opts[i].getAttribute("data-value") === chatMode);
-      }
-    }
-  }
-
-  function openChatModePopover() {
-    if (!chatModePopover || !chatModePill) return;
-    chatModePopover.classList.remove("hidden");
-    chatModePill.classList.add("open");
-    chatModePill.setAttribute("aria-expanded", "true");
-  }
-
-  function closeChatModePopover() {
-    if (!chatModePopover || !chatModePill) return;
-    chatModePopover.classList.add("hidden");
-    chatModePill.classList.remove("open");
-    chatModePill.setAttribute("aria-expanded", "false");
-  }
-
-  function setChatMode(mode) {
-    chatMode = mode === "pro" ? "pro" : "quick";
-    try { localStorage.setItem("webwright.chatMode", chatMode); } catch (e) {}
-    renderChatMode();
-  }
-
-  renderChatMode();
-
-  if (chatModePill) {
-    chatModePill.addEventListener("click", function(e) {
-      e.stopPropagation();
-      if (chatModePopover && chatModePopover.classList.contains("hidden")) {
-        openChatModePopover();
-      } else {
-        closeChatModePopover();
-      }
-    });
-  }
-
-  if (chatModePopover) {
-    chatModePopover.addEventListener("click", function(e) {
-      var opt = e.target.closest(".chat-mode-option");
-      if (!opt) return;
-      setChatMode(opt.getAttribute("data-value"));
-      closeChatModePopover();
-    });
-
-    // Keyboard: arrows move between options, Enter/Space selects
-    chatModePopover.querySelectorAll(".chat-mode-option").forEach(function(opt) {
-      opt.setAttribute("tabindex", "0");
-    });
-    chatModePopover.addEventListener("keydown", function(e) {
-      var opts = Array.prototype.slice.call(chatModePopover.querySelectorAll(".chat-mode-option"));
-      var idx = opts.indexOf(document.activeElement);
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        var next = e.key === "ArrowDown" ? Math.min(idx + 1, opts.length - 1) : Math.max(idx - 1, 0);
-        if (opts[next]) opts[next].focus();
-      } else if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        var opt = document.activeElement && document.activeElement.closest(".chat-mode-option");
-        if (opt) {
-          setChatMode(opt.getAttribute("data-value"));
-          closeChatModePopover();
-          if (chatModePill) chatModePill.focus();
-        }
-      }
-    });
-  }
-
-  if (chatModePill) {
-    chatModePill.addEventListener("keydown", function(e) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        openChatModePopover();
-        var first = chatModePopover && chatModePopover.querySelector(".chat-mode-option");
-        if (first) first.focus();
-      }
-    });
-  }
-
-  document.addEventListener("click", function(e) {
-    if (!chatModePopover || chatModePopover.classList.contains("hidden")) return;
-    if (chatModePill && chatModePill.contains(e.target)) return;
-    if (chatModePopover.contains(e.target)) return;
-    closeChatModePopover();
-  });
-
-  document.addEventListener("keydown", function(e) {
-    if (e.key === "Escape" && chatModePopover && !chatModePopover.classList.contains("hidden")) {
-      closeChatModePopover();
-    }
   });
 
   /* ── Boot ── */

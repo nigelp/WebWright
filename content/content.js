@@ -228,6 +228,37 @@
    * Element info extraction
    * ─────────────────────────────────────────── */
 
+  // Resolve the human-visible label of a form control: <label for>, wrapping
+  // <label>, aria-labelledby, or the nearest preceding sibling text. Without
+  // this, inputs show up as bare "input type=text" and the model guesses
+  // which field is which.
+  function nearestLabelText(el) {
+    try {
+      if (el.id) {
+        var labFor = document.querySelector('label[for="' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id.replace(/"/g, '\\"')) + '"]');
+        if (labFor) { var t0 = (labFor.textContent || "").trim(); if (t0) return t0.slice(0, 60); }
+      }
+      var wrap = el.closest && el.closest("label");
+      if (wrap) { var t1 = (wrap.textContent || "").trim(); if (t1) return t1.slice(0, 60); }
+      var lby = el.getAttribute && el.getAttribute("aria-labelledby");
+      if (lby) {
+        var parts = lby.split(/\s+/).map(function (id) {
+          var n = document.getElementById(id);
+          return n ? (n.textContent || "").trim() : "";
+        }).filter(Boolean);
+        if (parts.length) return parts.join(" ").slice(0, 60);
+      }
+      // Nearest preceding sibling text (common label-less form layout)
+      var prev = el.previousElementSibling;
+      for (var hop = 0; prev && hop < 2; hop++) {
+        var pt = (prev.textContent || "").trim();
+        if (pt && pt.length <= 80) return pt.slice(0, 60);
+        prev = prev.previousElementSibling;
+      }
+    } catch (e) { /* labels are best-effort */ }
+    return "";
+  }
+
   function extractElementInfo(el) {
     const text = getVisibleText(el);
     const tag = el.tagName.toLowerCase();
@@ -258,6 +289,14 @@
 
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       info.value = el.value || "";
+    }
+    // Form controls with no visible identity: find their label so the model
+    // knows WHICH field this is ("Email address" vs a bare input).
+    if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
+         (el.getAttribute("role") === "combobox" || el.getAttribute("role") === "textbox")) &&
+        !info.text && !info.ariaLabel && !info.placeholder) {
+      const lbl = nearestLabelText(el);
+      if (lbl) info.label = lbl;
     }
     if (el.tagName === "SELECT") {
       const allOpts = Array.from(el.options);
@@ -334,6 +373,7 @@
       title: document.title,
       readyState: document.readyState,
       scrollY: Math.round(window.scrollY),
+      viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       documentHeight: document.documentElement.scrollHeight,
       totalCaptured: viewportElements.length + offscreenElements.length,
@@ -742,6 +782,78 @@
           return { success: true, action: "hover", selector: action.selector };
         }
 
+        case "double_click": {
+          const el = resolveElement(action.selector, action._hints);
+          if (!el) return { success: false, action: "double_click", error: `Element not found: ${action.selector}` };
+          if (!isElementInViewport(el)) { el.scrollIntoView({ behavior: "smooth", block: "center" }); await sleep(200); }
+          const dOpts = { bubbles: true, cancelable: true, view: window };
+          el.dispatchEvent(new MouseEvent("mousedown", dOpts));
+          el.dispatchEvent(new MouseEvent("mouseup", dOpts));
+          el.dispatchEvent(new MouseEvent("click", dOpts));
+          el.dispatchEvent(new MouseEvent("mousedown", dOpts));
+          el.dispatchEvent(new MouseEvent("mouseup", dOpts));
+          el.dispatchEvent(new MouseEvent("click", dOpts));
+          el.dispatchEvent(new MouseEvent("dblclick", dOpts));
+          return { success: true, action: "double_click", selector: action.selector };
+        }
+
+        case "right_click": {
+          const el = resolveElement(action.selector, action._hints);
+          if (!el) return { success: false, action: "right_click", error: `Element not found: ${action.selector}` };
+          if (!isElementInViewport(el)) { el.scrollIntoView({ behavior: "smooth", block: "center" }); await sleep(200); }
+          const r = el.getBoundingClientRect();
+          el.dispatchEvent(new MouseEvent("contextmenu", {
+            bubbles: true, cancelable: true, view: window, button: 2,
+            clientX: r.left + r.width / 2, clientY: r.top + r.height / 2
+          }));
+          return { success: true, action: "right_click", selector: action.selector };
+        }
+
+        case "paste": {
+          // Bulk text insert in ONE operation — reliable in inputs AND rich
+          // (contenteditable) editors, and fires proper input events.
+          const el = resolveElement(action.selector, action._hints);
+          if (!el) return { success: false, action: "paste", error: `Element not found: ${action.selector}` };
+          if (!isElementInViewport(el)) { el.scrollIntoView({ behavior: "smooth", block: "center" }); await sleep(200); }
+          el.focus();
+          await sleep(50);
+          if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+            el.select();
+            setNativeValue(el, action.value);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          } else {
+            document.execCommand("selectAll", false, null);
+            document.execCommand("insertText", false, action.value);
+          }
+          if (action.then_submit) {
+            await sleep(100);
+            const kOpts2 = { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true };
+            el.dispatchEvent(new KeyboardEvent("keydown", kOpts2));
+            el.dispatchEvent(new KeyboardEvent("keyup", kOpts2));
+            if (el.form) { try { el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit(); } catch (e) {} }
+          }
+          return { success: true, action: "paste", selector: action.selector, value: action.value, effectObserved: true };
+        }
+
+        case "copy": {
+          let text = "";
+          if (action.selector) {
+            const el = resolveElement(action.selector, action._hints);
+            if (!el) return { success: false, action: "copy", error: `Element not found: ${action.selector}` };
+            text = getVisibleText(el) || el.value || "";
+          } else {
+            text = String(window.getSelection() || "");
+          }
+          if (!text) return { success: false, action: "copy", error: "Nothing to copy — element has no visible text and nothing is selected." };
+          try { await navigator.clipboard.writeText(text); } catch (e) { /* clipboard may need focus — text still returned below */ }
+          return { success: true, action: "copy", stateAfter: { copied: text.slice(0, 120) }, effectObserved: true };
+        }
+
+        case "drag": {
+          return { success: false, action: "drag", error: "Drag needs the debugger (CDP) — it isn't available on this page." };
+        }
+
         case "scroll": {
           const amount = action.amount || 500;
           const direction = action.direction === "up" ? -1 : 1;
@@ -796,6 +908,27 @@
   async function executeVisionAction(action) {
     try {
       switch (action.action) {
+
+        case "double_click": {
+          const dx = Math.round(action.x), dy = Math.round(action.y);
+          const del = interactiveElementFromPoint(dx, dy);
+          if (!del) return { success: false, action: "double_click", error: `No element at (${dx}, ${dy})` };
+          const dTarget = findClickableAncestor(del) || del;
+          const dOpts = { bubbles: true, cancelable: true, view: window, clientX: dx, clientY: dy };
+          dTarget.dispatchEvent(new MouseEvent("mousedown", dOpts));
+          dTarget.dispatchEvent(new MouseEvent("mouseup", dOpts));
+          dTarget.dispatchEvent(new MouseEvent("click", dOpts));
+          dTarget.dispatchEvent(new MouseEvent("dblclick", dOpts));
+          return { success: true, action: "double_click", x: dx, y: dy, clickedTag: dTarget.tagName, clickedText: (getVisibleText(dTarget) || "").slice(0, 60) };
+        }
+
+        case "right_click": {
+          const rx = Math.round(action.x), ry = Math.round(action.y);
+          const rel = interactiveElementFromPoint(rx, ry);
+          if (!rel) return { success: false, action: "right_click", error: `No element at (${rx}, ${ry})` };
+          rel.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, view: window, button: 2, clientX: rx, clientY: ry }));
+          return { success: true, action: "right_click", x: rx, y: ry, clickedTag: rel.tagName };
+        }
 
         case "click": {
           const x = Math.round(action.x);
@@ -1223,12 +1356,90 @@
       return;
     }
 
+    // Snap an approximate (x,y) to the CENTER of the interactive element at that
+    // point. Vision models are ±20px estimators — exact-pixel clicks miss buttons.
+    if (msg.type === "SNAP_POINT") {
+      try {
+        var spx = Math.round(msg.x), spy = Math.round(msg.y);
+        var hitEl = interactiveElementFromPoint(spx, spy);
+        if (hitEl && msg.forInput) {
+          var inpAnc = findInputAncestor(hitEl);
+          if (inpAnc) hitEl = inpAnc;
+        } else if (hitEl) {
+          var clickAnc = findClickableAncestor(hitEl);
+          if (clickAnc) hitEl = clickAnc;
+        }
+        if (!hitEl || hitEl.tagName === "IFRAME" || hitEl === document.documentElement || hitEl === document.body) {
+          // Near-miss rescue: vision estimates are often 10-40px off. Probe a
+          // small ring around the point for the closest interactive element
+          // before giving up and clicking dead space.
+          var spFound = null;
+          var spRings = [10, 20]; // small radius only — a big ring grabs the WRONG neighbor
+          for (var spri = 0; spri < spRings.length && !spFound; spri++) {
+            var spr0 = spRings[spri];
+            var spDirs = [[spr0,0],[-spr0,0],[0,spr0],[0,-spr0],[spr0,spr0],[spr0,-spr0],[-spr0,spr0],[-spr0,-spr0]];
+            for (var spdi = 0; spdi < spDirs.length; spdi++) {
+              var spqx = spx + spDirs[spdi][0], spqy = spy + spDirs[spdi][1];
+              if (spqx < 1 || spqy < 1 || spqx > window.innerWidth - 2 || spqy > window.innerHeight - 2) continue;
+              var spCand = interactiveElementFromPoint(spqx, spqy);
+              if (spCand && msg.forInput) { var spIa = findInputAncestor(spCand); if (spIa) spCand = spIa; }
+              else if (spCand) { var spCa = findClickableAncestor(spCand); if (spCa) spCand = spCa; }
+              if (spCand && spCand.tagName !== "IFRAME" && spCand !== document.documentElement && spCand !== document.body) {
+                spFound = spCand; spx = spqx; spy = spqy; break;
+              }
+            }
+          }
+          if (!spFound) {
+            sendResponse({ success: true, snapped: false, x: spx, y: spy });
+            return;
+          }
+          hitEl = spFound;
+        }
+        var spr = hitEl.getBoundingClientRect();
+        if (spr.width < 1 || spr.height < 1) {
+          sendResponse({ success: true, snapped: false, x: spx, y: spy });
+          return;
+        }
+        var spcx = Math.max(1, Math.min(Math.round(spr.left + spr.width / 2), window.innerWidth - 2));
+        var spcy = Math.max(1, Math.min(Math.round(spr.top + spr.height / 2), window.innerHeight - 2));
+        // Round-trip check: only use the center if it still lands on the same
+        // element (big containers can have OTHER controls at their center).
+        var atCenter = document.elementFromPoint(spcx, spcy);
+        var sameTarget = atCenter && (atCenter === hitEl || hitEl.contains(atCenter) || (atCenter.contains && atCenter.contains(hitEl)));
+        if (!sameTarget) { spcx = spx; spcy = spy; }
+        sendResponse({
+          success: true, snapped: true, x: spcx, y: spcy,
+          tag: hitEl.tagName || "",
+          text: String(getVisibleText(hitEl) || (hitEl.getAttribute && hitEl.getAttribute("aria-label")) || "").slice(0, 60)
+        });
+      } catch (e) {
+        sendResponse({ success: false, error: e.message });
+      }
+      return;
+    }
+
     // Read back the current value of a field (or the focused element) so the
     // background can VERIFY that a typed value actually stuck.
     if (msg.type === "READ_VALUE") {
       try {
         var rvEl = msg.selector ? resolveElement(msg.selector, msg.hints) : document.activeElement;
         if (!rvEl) { sendResponse({ success: false, error: "Element not found" }); return; }
+        // Custom components: the selector often points at a WRAPPER div while
+        // the text landed in an inner input (or the focused element). Reading
+        // the wrapper returns "" and falsely fails verification — drill in.
+        if (rvEl.value == null && !rvEl.isContentEditable) {
+          var rvInner = rvEl.querySelector && rvEl.querySelector("input, textarea, [contenteditable='true']");
+          if (rvInner) rvEl = rvInner;
+          else if (document.activeElement && (document.activeElement.value != null || document.activeElement.isContentEditable) &&
+                   (rvEl.contains(document.activeElement) || rvEl === document.activeElement)) {
+            rvEl = document.activeElement;
+          } else {
+            // Can't confidently read a value here — tell the caller to SKIP
+            // verification rather than fail a type that probably worked.
+            sendResponse({ success: false, error: "No readable value on this element" });
+            return;
+          }
+        }
         var rvVal = (rvEl.value != null && rvEl.value !== "") ? rvEl.value
                   : (rvEl.isContentEditable ? (rvEl.textContent || "") : (rvEl.value || ""));
         sendResponse({ success: true, value: String(rvVal), tag: rvEl.tagName || "" });
